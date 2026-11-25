@@ -6,11 +6,11 @@ stopped (`sudo systemctl stop potholepi-car`) unless you record while driving.
 
 ## 0. Once: camera and mount
 1. Run `rpicam-hello --list-cameras` and send me the sensor name (imx219 = Camera Module 2, ov5647 = CM1, imx708 = CM3).
-2. Mount the lens **10 cm** above the floor, looking straight ahead, tilted down about **15°**. The geometry tables show 15° reaches as far as 30° does with less wasted view; see DECISIONS D1.3. Don't move the camera after calibration. If you do, redo steps 1–3 below.
+2. Mount the lens **10 cm** above the floor, looking **straight ahead (0° tilt)**. This is how the robot is built. The upper half of the frame is then above the horizon, and the floor nearer than about 0.22–0.27 m is out of view. A downward tilt of about 15° would show more floor (DECISIONS D1.3). If you add a tilt, recalibrate. Don't move the camera after calibration. If you do, redo steps 1–3 below.
 3. **Focus:** on Camera Module 1/2, turn the lens (with the small focus tool) until a printed text page at **0.5 m** is sharp. On Camera Module 3, `LENS_POSITION = 2.0` does it.
 
 ## 1. Calibration photos (10 min)
-1. Put tape marks on the floor, perpendicular to the view, at **0.15, 0.20, 0.30, 0.40, 0.50, 0.60, 0.80 and 1.00 m**, measured from the point straight below the lens. Use thin dark tape, 1 cm wide, and measure to the tape's near edge.
+1. Put tape marks on the floor, perpendicular to the view, at **0.15, 0.20, 0.30, 0.40, 0.50, 0.60, 0.80 and 1.00 m**, measured from the point straight below the lens. Use thin dark tape, 1 cm wide, and measure to the tape's near edge. With the camera straight ahead, the 0.15 m and 0.20 m marks are below the frame. Leave out any mark that is not visible; at least 4 visible marks are needed.
 2. Take one photo with `python -m training.collect --probe-controls` first. This lets auto-exposure settle and prints `EXPOSURE_US`, `ANALOGUE_GAIN` and `COLOUR_GAINS`; put them in `robot/vision_config.py`. Then record a 3 s `empty` session over the marks.
 3. Open frame `000000.jpg` in any image viewer that shows pixel coordinates. Write down the row (y) of each mark's near edge, and the first row where the chassis or the robot's shadow appears. Put them in `marks.json`: `{"height_m": 0.10, "marks": [[row, 0.15], [row, 0.20], ...]}`. Then run `python -m training.calibrate marks.json --chassis-row <row>` and send me the output, or just send me the photo.
 4. **Focus check:** photograph a printed page at 0.3, 0.5 and 0.8 m. Text should be readable in all three.
@@ -24,7 +24,7 @@ stopped (`sudo systemctl stop potholepi-car`) unless you record while driving.
 | 4–6 | empty | same, second floor type | normal / dim / side | B |
 | 7–12 | mock | 10 approaches each, different mock (15 / 25 / 35 cm) and angle (straight, ±30°) | normal ×2, dim ×2, side ×2 | A ×3, B ×3 |
 | 13–15 | mock | two mocks in view, partly out of frame, near tape and dark patches | mixed | A, B, A |
-| 16–18 | real | hand-held at 10 cm, ~15° tilt, slow walk towards road potholes (outdoors, daylight) | bright / normal / dim | concrete, asphalt (`other`) |
+| 16–18 | real | hand-held at 10 cm, same tilt as the robot (straight ahead), slow walk towards road potholes (outdoors, daylight) | bright / normal / dim | concrete, asphalt (`other`) |
 
 Example: `python -m training.collect --domain mock --lighting dim --floor tile --notes "25cm mock, approaches 1-10, from 1.2 m, straight" --seconds 90`
 
