@@ -1,98 +1,110 @@
 """
-Pothole detection - integration point for the fine-tuned YOLO model.
+Pothole detection on the car: YOLO11n (NCNN) + two-tier confirmation + speed rules.
 
-The model itself is NOT implemented yet. Everything around it is:
+    camera.get_frame() -> NcnnDetector (crop, letterbox, net, decode)
+        -> Confirmer (candidate / 3-of-5 confirmed) -> DecisionPolicy (cruise / slow / stop)
+        -> DriveService.set_limit()  (only if VISION_SPEED_CONTROL=1)
+        -> Reporter.report(trigger="model", distance_m=...)  once per confirmed object
 
-    camera.get_frame() --> PotholeDetector.detect() --> Reporter.report(trigger="model")
-
-To plug the model in:
-  1. put the weights in ``car/models/`` (git-ignored),
-  2. implement ``YoloPotholeDetector.load()`` / ``detect()`` below
-     (ultralytics, ncnn, onnxruntime... whatever runs best on the Pi 4),
-  3. set ``POTHOLEPI_DETECTION_ENABLED=1``.
+The vision code lives in <repo>/vision/robot (pure Python + ncnn + apt OpenCV).
+Calibration values (crop, thresholds, distance table) come from
+vision/robot/vision_config.py or POTHOLEPI_VISION_* env vars; while they are
+missing the detector stays off and /api/status says why.
 """
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 import time
-from dataclasses import dataclass
-from typing import Protocol
+from pathlib import Path
 
 from ..config import Settings
 
 log = logging.getLogger(__name__)
+VISION_DIR = Path(__file__).resolve().parents[3] / "vision"
 
 
-@dataclass
-class Detection:
-    confidence: float
-    bbox: list[float]          # [x1, y1, x2, y2] in pixels
-    label: str = "pothole"
-
-
-class PotholeDetector(Protocol):
-    name: str
-
-    def load(self) -> None: ...
-    def detect(self, frame) -> list[Detection]: ...
+def _vision_path() -> None:
+    if str(VISION_DIR) not in sys.path:
+        sys.path.insert(0, str(VISION_DIR))
 
 
 class NullDetector:
-    """Detects nothing. Used until the model is ready."""
+    """Detects nothing. Used while the model or its calibration is missing."""
 
     name = "none"
 
-    def load(self) -> None: ...
-
-    def detect(self, frame) -> list[Detection]:
-        return []
+    def __init__(self, reason: str = "detection disabled"):
+        self.reason = reason
 
 
-class YoloPotholeDetector:
-    """Placeholder for the fine-tuned YOLO model (left empty on purpose)."""
+class VisionPipeline:
+    """Everything between a frame and a decision; one instance per car service."""
 
-    name = "yolo"
+    name = "yolo11n-ncnn"
 
-    def __init__(self, model_path: str, min_confidence: float):
-        self.model_path = model_path
-        self.min_confidence = min_confidence
+    def __init__(self, settings: Settings, cfg=None, detector=None):
+        _vision_path()
+        from robot.confirmer import Confirmer
+        from robot.decisions import DecisionPolicy
+        from robot.ground_distance import GroundDistance
+        from robot.ncnn_detector import NcnnDetector
+        from robot.vision_config import NotCalibratedError, VisionConfig
 
-    def load(self) -> None:
-        raise NotImplementedError("YOLO pothole model not integrated yet")
+        cfg = cfg or VisionConfig.from_env()
+        y0, y1 = cfg.require("CROP_Y0", "CROP_Y1")
+        cand, conf = cfg.require("CANDIDATE_CONF", "CONFIRM_CONF")
+        self.cfg = cfg
+        if detector is None:
+            model_dir = Path(settings.DETECTION_MODEL_PATH)
+            detector = NcnnDetector(str(model_dir / "model.ncnn.param"), str(model_dir / "model.ncnn.bin"),
+                                    (cfg.INPUT_H, cfg.INPUT_W), cfg.NUM_CLASSES, cfg.NUM_THREADS,
+                                    y0, y1, cfg.CLAHE, cfg.NMS_IOU)
+            detector.load()
+        self.detector = detector
+        self.candidate_conf = cand
+        self.confirmer = Confirmer(cand, conf, cfg.CONFIRM_HITS, cfg.CONFIRM_WINDOW, cfg.MATCH_IOU,
+                                   cfg.FORGET_AFTER_FRAMES)
+        speed_full = cfg.SPEED_AT_FULL_CMD_MPS
+        self.policy = DecisionPolicy(cfg.SLOW_FACTOR, cfg.FRAME_TIMEOUT_S, cfg.STOP_HOLD_S,
+                                     cfg.SPEED_CAP_MPS, speed_full)
+        if speed_full is None:
+            log.warning("vision: SPEED_AT_FULL_CMD_MPS not calibrated -> the 0.2 m/s cap is NOT applied")
+        try:
+            self.distance = GroundDistance.from_config(cfg)
+        except NotCalibratedError:
+            self.distance = None
+            log.warning("vision: DISTANCE_CALIBRATION missing -> reports carry no distance")
 
-    def detect(self, frame) -> list[Detection]:
-        raise NotImplementedError
 
-
-def create_detector(settings: Settings) -> PotholeDetector:
+def create_detector(settings: Settings):
     if not settings.DETECTION_ENABLED:
-        return NullDetector()
-    det = YoloPotholeDetector(settings.DETECTION_MODEL_PATH, settings.DETECTION_MIN_CONFIDENCE)
+        return NullDetector("POTHOLEPI_DETECTION_ENABLED is off")
     try:
-        det.load()
-        return det
-    except Exception as e:
+        return VisionPipeline(settings)
+    except Exception as e:      # missing model, ncnn, calibration... never crash the car service
         log.warning("detector disabled: %s", e)
-        return NullDetector()
+        return NullDetector(str(e))
 
 
 class DetectionWorker:
-    """Runs the detector on camera frames and reports potholes (with a cooldown)."""
+    """Runs the pipeline on camera frames, applies the speed rules, reports confirmed potholes."""
 
-    def __init__(self, settings: Settings, detector: PotholeDetector, camera, reporter):
+    def __init__(self, settings: Settings, detector, camera, reporter, drive=None):
         self.s = settings
         self.detector = detector
         self.camera = camera
         self.reporter = reporter
-        self.last_report = 0.0
+        self.drive = drive
         self.reports = 0
+        self.last = {"state": "off", "action": None, "reason": getattr(detector, "reason", ""), "fps": 0.0}
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="detector", daemon=True)
 
     @property
     def active(self) -> bool:
-        return not isinstance(self.detector, NullDetector)
+        return isinstance(self.detector, VisionPipeline)
 
     def start(self) -> None:
         if self.active:
@@ -100,21 +112,45 @@ class DetectionWorker:
 
     def stop(self) -> None:
         self._stop.set()
+        if self.drive is not None and self.s.VISION_SPEED_CONTROL:
+            self.drive.set_limit(1.0, "vision stopped")
 
-    def _run(self) -> None:
-        while not self._stop.wait(0.05):
-            frame = self.camera.get_frame()
-            if frame is None:
-                continue
-            hits = [d for d in self.detector.detect(frame)
-                    if d.confidence >= self.s.DETECTION_MIN_CONFIDENCE]
-            if not hits or time.monotonic() - self.last_report < self.s.DETECTION_COOLDOWN_S:
-                continue
-            best = max(hits, key=lambda d: d.confidence)
+    def step(self, frame, now: float):
+        """One frame through the pipeline (frame may be None). Returns the Decision."""
+        p = self.detector
+        if frame is None:
+            dec = p.policy.tick(now)
+        else:
+            dets = p.detector.detect(frame, p.candidate_conf)
+            fr = p.confirmer.update(dets)
+            dec = p.policy.on_frame(fr, now)
+            self.last["state"] = fr.state
+        if self.drive is not None and self.s.VISION_SPEED_CONTROL:
+            self.drive.set_limit(dec.limit, dec.reason)
+        self.last.update(action=dec.action, reason=dec.reason)
+        for t in dec.report:
+            dist = p.distance(t.box[3]) if p.distance else None
             try:
-                self.reporter.report(None, trigger="model",
-                                     confidence=best.confidence, bbox=best.bbox)
-                self.last_report = time.monotonic()
+                self.reporter.report(None, trigger="model", confidence=round(t.conf, 3),
+                                     bbox=[round(v, 1) for v in t.box], distance_m=dist)
                 self.reports += 1
+                log.info("pothole confirmed (track %d, conf %.2f, distance %s)", t.id, t.conf,
+                         f"{dist:.2f} m" if dist else "n/a")
             except Exception as e:
                 log.warning("automatic report failed: %s", e)
+        return dec
+
+    def _run(self) -> None:
+        n, t_fps = 0, time.monotonic()
+        while not self._stop.is_set():
+            try:
+                frame = self.camera.get_frame()
+            except Exception:
+                frame = None
+            self.step(frame, time.monotonic())
+            n += 1
+            if frame is None:
+                self._stop.wait(0.1)
+            if time.monotonic() - t_fps >= 5:
+                self.last["fps"] = round(n / (time.monotonic() - t_fps), 1)
+                n, t_fps = 0, time.monotonic()

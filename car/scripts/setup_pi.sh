@@ -15,12 +15,12 @@ SERVICE=0
 CAR_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 USER_NAME="$(whoami)"
 
-echo "==> System packages (GPIO, camera, serial)"
+echo "==> System packages (GPIO, camera, serial, OpenCV/numpy for the vision model)"
 sudo apt update
 sudo apt install -y python3 python3-venv python3-gpiozero python3-lgpio \
-  python3-picamera2 python3-serial rpicam-apps || \
+  python3-picamera2 python3-serial python3-opencv python3-numpy rpicam-apps || \
 sudo apt install -y python3 python3-venv python3-gpiozero python3-lgpio \
-  python3-picamera2 python3-serial
+  python3-picamera2 python3-serial python3-opencv python3-numpy
 
 echo "==> Groups for $USER_NAME: gpio, dialout (GPS), video (camera)"
 sudo usermod -aG gpio,dialout,video "$USER_NAME" || true
@@ -36,9 +36,10 @@ fi
 echo "==> Python venv (sees the apt gpiozero/picamera2 packages)"
 python3 -m venv --system-site-packages "$CAR_DIR/.venv"
 "$CAR_DIR/.venv/bin/pip" install --quiet --upgrade pip
-# ncnn (model runtime) is skipped until the detector is integrated
 grep -v '^ncnn' "$CAR_DIR/requirements.txt" > /tmp/potholepi-req.txt
 "$CAR_DIR/.venv/bin/pip" install --quiet -r /tmp/potholepi-req.txt
+# vision runtime: ncnn only, without deps (never torch / ultralytics / opencv-python on the Pi)
+"$CAR_DIR/.venv/bin/pip" install --quiet --no-cache-dir --no-deps -r "$CAR_DIR/../vision/requirements-pi.txt"
 
 echo "==> Configuration: $CAR_DIR/.env"
 [[ -f "$CAR_DIR/.env" ]] || cp "$CAR_DIR/.env.example" "$CAR_DIR/.env"

@@ -7,7 +7,7 @@ import time
 from ..db import Database
 
 COLUMNS = ("captured_at", "device_id", "lat", "lon", "source", "accuracy_m", "hdop",
-           "sats", "speed_kmh", "trigger", "confidence", "bbox", "severity")
+           "sats", "speed_kmh", "trigger", "confidence", "bbox", "severity", "distance_m")
 
 
 def row_to_dict(row) -> dict:

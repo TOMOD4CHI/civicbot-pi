@@ -107,6 +107,15 @@ def test_telemetry(client):
     assert t["online"] and t["lat"] == 37.0
 
 
+def test_telemetry_phone_fallback_is_not_a_detection(client):
+    client.post("/api/telemetry", json={"fix": False, "lat": 37.1, "lon": 9.8,
+                                        "source": "phone_gps", "accuracy_m": 6})
+    t = client.get("/api/telemetry/latest").json()
+    assert t["source"] == "phone_gps" and t["accuracy_m"] == 6
+    assert client.get("/api/detections").json() == []          # live position is never a pothole
+    assert client.post("/api/telemetry", json={"lat": 137}).status_code == 422
+
+
 def test_web_pages_served(client):
     assert "leaflet" in client.get("/").text.lower()
     assert "chart" in client.get("/dashboard").text.lower()
@@ -161,3 +170,29 @@ def test_geocoder_fallback_and_cache(settings):
     assert a.source == "photon" and a.road == "Rue Z"
     b = geo.lookup(37.27443, 9.87389)          # same ~11 m cell -> cache, no new call
     assert b.source == "cache" and len(fake.calls) == 2
+
+
+def test_model_report_distance_and_old_db_migration(tmp_path):
+    import sqlite3
+
+    from potholepi_server.db import Database
+
+    # a database created before distance_m existed
+    old = tmp_path / "old.db"
+    with sqlite3.connect(old) as c:
+        c.execute("CREATE TABLE detections (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at REAL NOT NULL, "
+                  "captured_at TEXT, device_id TEXT, lat REAL NOT NULL, lon REAL NOT NULL, source TEXT NOT NULL, "
+                  "accuracy_m REAL, hdop REAL, sats INTEGER, speed_kmh REAL, trigger TEXT NOT NULL DEFAULT 'manual', "
+                  "confidence REAL, bbox TEXT, severity TEXT, image_path TEXT, address TEXT, road TEXT, city TEXT, "
+                  "address_source TEXT, geocode_tries INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'new')")
+    Database(old).init()
+    with sqlite3.connect(old) as c:
+        assert "distance_m" in {r[1] for r in c.execute("PRAGMA table_info(detections)")}
+
+    s = Settings(DATA_DIR=str(tmp_path / "new"), GEOCODE_ENABLED=False)
+    with TestClient(create_app(s)) as c:
+        r = c.post("/api/detections", json=det(37.0, 9.0, trigger="model", confidence=0.8, distance_m=0.42))
+        assert r.status_code in (200, 201), r.text
+        got = c.get(f"/api/detections/{r.json()['id']}").json()
+        assert got["distance_m"] == 0.42 and got["trigger"] == "model"
+        assert c.post("/api/detections", json=det(37.0, 9.0, distance_m=-1)).status_code == 422

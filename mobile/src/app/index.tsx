@@ -13,6 +13,7 @@ import { Toast, ToastMessage } from "../components/Toast";
 import { useCarControl } from "../hooks/useCarControl";
 import { useCarStatus } from "../hooks/useCarStatus";
 import { usePhoneLocation } from "../hooks/usePhoneLocation";
+import { usePhoneTracking } from "../hooks/usePhoneTracking";
 import { useSettings } from "../settings/SettingsContext";
 import { colors, space } from "../theme";
 
@@ -26,6 +27,8 @@ export default function DriveScreen() {
   const control = useCarControl(host, port);
   const status = useCarStatus(host, port);
   const getPhoneLocation = usePhoneLocation();
+  // phone GPS feeds the car's live map marker when the car GPS has no fix
+  usePhoneTracking(settings.usePhoneGpsFallback, control.sendPhoneLocation);
 
   const [speed, setSpeed] = useState(SPEEDS[1].value);
   const [sendState, setSendState] = useState<SendState>("idle");

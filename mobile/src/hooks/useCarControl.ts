@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { arcadeMix, carUrls, DriveMessage } from "../api/carClient";
+import { arcadeMix, carUrls, DriveMessage, PhoneFix } from "../api/carClient";
 
 export type LinkState = "connecting" | "online" | "offline";
 
@@ -82,5 +82,10 @@ export function useCarControl(host: string, port: number) {
     send({ type: "stop" });
   }, [send]);
 
-  return { link, setStick, setSpeed, stop };
+  const sendPhoneLocation = useCallback(
+    (fix: PhoneFix) => send({ type: "phone_location", lat: fix.lat, lon: fix.lon, accuracy: fix.accuracy }),
+    [send],
+  );
+
+  return { link, setStick, setSpeed, stop, sendPhoneLocation };
 }

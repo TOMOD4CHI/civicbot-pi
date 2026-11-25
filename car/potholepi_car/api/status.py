@@ -17,7 +17,7 @@ def status(request: Request):
         "camera": {"source": rt.camera.name, "ok": rt.camera.ok, "error": rt.camera.error},
         "server": {"url": rt.settings.SERVER_URL, "reachable": rt.telemetry.server_ok},
         "detector": {"name": rt.detector.name, "active": rt.detection.active,
-                     "reports": rt.detection.reports},
+                     "reports": rt.detection.reports, **rt.detection.last},
     }
 
 

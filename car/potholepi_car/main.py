@@ -17,14 +17,14 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .api import camera as camera_api
-from .api import control, report, status
+from .api import control, report, status, vision
 from .config import Settings, settings as default_settings
 from .hardware.camera import BaseCamera, create_camera
 from .hardware.gps import FakeGps, GpsReader, NoGps
 from .hardware.motors import Car
 from .services.detection import DetectionWorker, create_detector
 from .services.drive import DriveService
-from .services.reporter import Reporter
+from .services.reporter import PhoneLocationStore, Reporter
 from .services.telemetry import TelemetryService
 
 log = logging.getLogger("potholepi_car")
@@ -35,13 +35,19 @@ class Runtime:
     settings: Settings
     drive: DriveService
     gps: object
+    phone: PhoneLocationStore
     camera: BaseCamera
     reporter: Reporter
     telemetry: TelemetryService
     detector: object
     detection: DetectionWorker
 
+    recorder: dict | None = None
+
     def stop(self) -> None:
+        if self.recorder:
+            self.recorder["stop"].set()
+            self.recorder["rec"].close()
         for svc in (self.detection, self.telemetry, self.gps, self.camera):
             try:
                 svc.stop()
@@ -67,10 +73,11 @@ def build_runtime(s: Settings) -> Runtime:
         gps = NoGps()
     camera = create_camera(s)
     reporter = Reporter(s, gps, camera)
-    telemetry = TelemetryService(s, gps, drive)
+    phone = PhoneLocationStore()
+    telemetry = TelemetryService(s, gps, drive, phone)
     detector = create_detector(s)
-    detection = DetectionWorker(s, detector, camera, reporter)
-    return Runtime(s, drive, gps, camera, reporter, telemetry, detector, detection)
+    detection = DetectionWorker(s, detector, camera, reporter, drive)
+    return Runtime(s, drive, gps, phone, camera, reporter, telemetry, detector, detection)
 
 
 def create_app(s: Settings | None = None, start_background: bool = True) -> FastAPI:
@@ -94,7 +101,7 @@ def create_app(s: Settings | None = None, start_background: bool = True) -> Fast
 
     app = FastAPI(title="Pothole Pi - car", version="1.0.0", lifespan=lifespan)
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
-    for module in (control, camera_api, report, status):
+    for module in (control, camera_api, report, status, vision):
         app.include_router(module.router)
     return app
 

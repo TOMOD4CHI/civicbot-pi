@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS detections (
     confidence      REAL,
     bbox            TEXT,                       -- JSON [x1,y1,x2,y2]
     severity        TEXT,
+    distance_m      REAL,                       -- model reports: ground distance at confirmation
     image_path      TEXT,
     address         TEXT,
     road            TEXT,
@@ -54,6 +55,9 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as c:
             c.executescript(SCHEMA)
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(detections)")}
+            if "distance_m" not in cols:          # databases created before the vision model
+                c.execute("ALTER TABLE detections ADD COLUMN distance_m REAL")
 
     @contextmanager
     def connect(self):

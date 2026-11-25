@@ -77,6 +77,21 @@ class BaseCamera:
                    + frame + b"\r\n")
 
 
+def fixed_vision_controls() -> dict:
+    """Fixed camera controls from vision/robot/vision_config.py, or {} (auto) if not calibrated."""
+    try:
+        from ..services.detection import _vision_path
+        _vision_path()
+        from robot.vision_config import NotCalibratedError, VisionConfig
+        from training.collect import fixed_controls
+        return fixed_controls(VisionConfig.from_env())
+    except NotCalibratedError as e:
+        log.warning("camera on auto exposure: %s", e)
+    except Exception as e:  # vision package missing: keep the camera usable
+        log.warning("camera on auto exposure (%s)", e)
+    return {}
+
+
 class PiCamera(BaseCamera):
     name = "picamera2"
 
@@ -86,9 +101,15 @@ class PiCamera(BaseCamera):
         from picamera2.outputs import FileOutput
 
         self.cam = Picamera2()
+        # full-FOV 4:3 sensor mode scaled down (a cropped mode would change the calibrated FOV),
+        # and the fixed exposure / gain / white balance / focus from vision_config when calibrated
+        modes = sorted(self.cam.sensor_modes, key=lambda m: -m["size"][0] * m["size"][1])
+        full = next((m for m in modes if abs(m["size"][0] / m["size"][1] - 4 / 3) < 0.02), modes[0])
+        controls = {"FrameRate": self.s.CAMERA_FPS, **fixed_vision_controls()}
         cfg = self.cam.create_video_configuration(
             main={"size": (self.s.CAMERA_WIDTH, self.s.CAMERA_HEIGHT), "format": "RGB888"},
-            controls={"FrameRate": self.s.CAMERA_FPS},
+            raw={"size": full["size"]},
+            controls=controls,
         )
         self.cam.configure(cfg)
         self.cam.start_recording(MJPEGEncoder(), FileOutput(self.buffer), quality=Quality.HIGH)

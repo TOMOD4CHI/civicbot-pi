@@ -1,0 +1,10 @@
+# Pi runtime for the vision module (inference only). Install INSIDE the car's venv,
+# which must be created with --system-site-packages so that OpenCV, numpy and
+# picamera2 come from apt:
+#
+#   sudo apt install -y python3-opencv python3-numpy python3-picamera2
+#   car/.venv/bin/pip install --no-cache-dir --no-deps -r vision/requirements-pi.txt
+#
+# NEVER install torch, ultralytics or opencv-python on the Pi (storage is tight,
+# and opencv-python would shadow the apt build that picamera2 expects).
+ncnn

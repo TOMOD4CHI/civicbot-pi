@@ -24,6 +24,7 @@ class DetectionIn(BaseModel):
     confidence: float | None = Field(None, ge=0, le=1)
     bbox: list[float] | None = None
     severity: str | None = None
+    distance_m: float | None = Field(None, ge=0, le=20)
     image_b64: str | None = None
 
 
@@ -43,6 +44,7 @@ class DetectionOut(BaseModel):
     confidence: float | None
     bbox: list[float] | None
     severity: str | None
+    distance_m: float | None = None
     image_url: str | None
     address: str | None
     road: str | None
@@ -69,10 +71,13 @@ class Hotspot(BaseModel):
 
 
 class TelemetryIn(BaseModel):
+    """Live position only (kept in memory, never saved as a detection)."""
     device_id: str | None = None
-    fix: bool = False
-    lat: float | None = None
-    lon: float | None = None
+    fix: bool = False                      # car GPS fix
+    lat: float | None = Field(None, ge=-90, le=90)
+    lon: float | None = Field(None, ge=-180, le=180)
+    source: Source | None = None           # where lat/lon come from
+    accuracy_m: float | None = None
     alt: float | None = None
     speed_kmh: float | None = None
     course: float | None = None

@@ -74,7 +74,9 @@ export async function sendReport(host: string, port: number, phone: PhoneFix | n
 export type DriveMessage =
   | { type: "drive"; left: number; right: number }
   | { type: "stop" }
-  | { type: "ping" };
+  | { type: "ping" }
+  // live-marker fallback only: not a drive command, never saved as a pothole
+  | { type: "phone_location"; lat: number; lon: number; accuracy: number | null };
 
 /** Arcade mixing: throttle/steering (-1..1) -> left/right wheel speeds (-1..1). */
 export function arcadeMix(throttle: number, steering: number): { left: number; right: number } {

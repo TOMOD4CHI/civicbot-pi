@@ -8,5 +8,5 @@ httpx>=0.27
 pyserial>=3.5
 pillow>=10          # test-pattern camera (simulation mode)
 
-# Pothole model runtime (detector not integrated yet)
+# Pothole model runtime: setup_pi.sh installs it with --no-deps (see vision/requirements-pi.txt)
 ncnn

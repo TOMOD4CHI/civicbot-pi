@@ -13,3 +13,10 @@ gps_track.db
 .pytest_cache/
 .venv-dev/
 backups/
+
+# vision (pothole model): data and weights never go to git
+vision/.venv/
+*.ncnn.param
+*.ncnn.bin
+yolo*.pt
+sessions/

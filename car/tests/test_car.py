@@ -9,7 +9,8 @@ from potholepi_car.config import Settings
 from potholepi_car.hardware.gps import GpsFix, NmeaParser, checksum_ok, to_decimal
 from potholepi_car.hardware.motors import Car, arcade_mix, to_duty
 from potholepi_car.services.drive import DriveService
-from potholepi_car.services.reporter import NoLocationError, PhoneLocation, choose_location
+from potholepi_car.services.reporter import NoLocationError, PhoneLocation, PhoneLocationStore, choose_location
+from potholepi_car.services.telemetry import TelemetryService
 
 RMC = "$GPRMC,123519,A,3716.464,N,00952.434,E,022.4,084.4,201126,003.1,W*{cs}"
 GGA = "$GPGGA,123519,3716.464,N,00952.434,E,1,08,0.9,545.4,M,46.9,M,,*{cs}"
@@ -109,6 +110,44 @@ def test_choose_location_falls_back_to_phone():
         choose_location(GpsFix(), None, max_age_s=5)
 
 
+# ---------------------------------------------------------------- telemetry
+class _Gps:
+    def __init__(self, fix):
+        self.fix = fix
+
+    def latest(self):
+        return self.fix
+
+
+class _Drive:
+    def status(self):
+        return {"moving": False}
+
+
+def test_telemetry_falls_back_to_phone_position():
+    s = Settings(GPS_MAX_AGE_S=5, PHONE_MAX_AGE_S=10)
+    phone = PhoneLocationStore()
+    svc = TelemetryService(s, _Gps(GpsFix()), _Drive(), phone)
+    d = svc.build()
+    assert d["lat"] is None and d["source"] is None          # nothing known yet
+
+    phone.update(PhoneLocation(37.1, 9.8, 6.0))
+    d = svc.build()
+    assert (d["lat"], d["lon"], d["source"], d["accuracy_m"]) == (37.1, 9.8, "phone_gps", 6.0)
+    assert d["fix"] is False                                   # car GPS state still reported
+
+    svc.gps = _Gps(GpsFix(fix=True, lat=1.0, lon=2.0, hdop=1.0, updated=time.monotonic()))
+    assert svc.build()["source"] == "car_gps"                  # car GPS wins when fresh
+
+
+def test_phone_location_expires():
+    store = PhoneLocationStore()
+    store.update(PhoneLocation(1, 2))
+    assert store.latest(max_age_s=10) is not None
+    store._at -= 11
+    assert store.latest(max_age_s=10) is None
+
+
 # ---------------------------------------------------------------- API
 def test_api_in_simulation():
     from potholepi_car.main import create_app
@@ -126,6 +165,10 @@ def test_api_in_simulation():
             assert ws.receive_json()["type"] == "error"
             ws.send_json({"type": "ping"})
             assert ws.receive_json() == {"type": "pong"}
+            ws.send_json({"type": "phone_location", "lat": 37.2, "lon": 9.8, "accuracy": 5})
+            assert ws.receive_json() == {"type": "ack"}
+            ws.send_json({"type": "phone_location", "lat": 137.2, "lon": 9.8})
+            assert ws.receive_json()["type"] == "error"
         assert not client.get("/api/status").json()["drive"]["moving"]   # stop on disconnect
 
         time.sleep(0.3)
@@ -133,3 +176,58 @@ def test_api_in_simulation():
 
         r = client.post("/api/report", json={"phone_lat": 37.0, "phone_lon": 9.0})
         assert r.status_code == 502            # server unreachable, reported cleanly
+
+
+# ---------------------------------------------------------------- vision integration
+def test_drive_limit_scales_and_stops(mock_pins):
+    s = Settings()
+    d = DriveService(Car(s), 0.5)
+    d.drive(1.0, 1.0)
+    full = d.car.speed_l
+    d.set_limit(0.5, "candidate")
+    assert 0 < d.car.speed_l < full                      # applied to the running command at once
+    d.set_limit(0.0, "confirmed")
+    assert not d.car.moving
+    d.drive(1.0, 1.0)
+    assert not d.car.moving                              # driver cannot override a vision stop
+    d.set_limit(1.0, "clear")
+    assert not d.car.moving                              # lifting the limit never restarts the car by itself
+    d.drive(1.0, 1.0)                                    # the next stick command (10 Hz) does
+    assert d.car.moving and d.car.speed_l == full
+    d.close()
+
+
+def test_detection_worker_confirms_stops_and_reports_once(mock_pins):
+    import numpy as np
+
+    from potholepi_car.services.detection import DetectionWorker, VisionPipeline, _vision_path
+
+    _vision_path()
+    from robot.ncnn_detector import Detection as VDet
+    from robot.vision_config import VisionConfig
+
+    class FakeDetector:
+        def detect(self, frame, conf):
+            return [VDet(100, 300, 220, 380, 0.9)]
+
+    class FakeReporter:
+        def __init__(self):
+            self.calls = []
+
+        def report(self, phone, **kw):
+            self.calls.append(kw)
+
+    cfg = VisionConfig(CROP_Y0=120, CROP_Y1=460, CANDIDATE_CONF=0.3, CONFIRM_CONF=0.6,
+                       DISTANCE_CALIBRATION=[[460, 0.15], [380, 0.30], [300, 0.60]])
+    s = Settings(VISION_SPEED_CONTROL=True)
+    drive = DriveService(Car(s), 5.0)
+    rep = FakeReporter()
+    w = DetectionWorker(s, VisionPipeline(s, cfg, FakeDetector()), None, rep, drive)
+    frame = np.zeros((480, 640, 3), np.uint8)
+    actions = [w.step(frame, t * 0.16).action for t in range(4)]
+    assert actions[:2] == ["slow", "slow"] and actions[2] == "stop"     # 3rd strong frame confirms
+    assert drive.limit == 0.0
+    assert len(rep.calls) == 1 and rep.calls[0]["trigger"] == "model"
+    assert rep.calls[0]["distance_m"] == pytest.approx(0.30)          # box bottom row 380 = 0.30 m mark
+    assert w.step(None, 5.0).action == "stop"                          # no frames for > 1 s
+    drive.close()

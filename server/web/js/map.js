@@ -11,7 +11,10 @@ L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
 
 const cluster = L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 45 }).addTo(map);
 const zonesLayer = L.layerGroup().addTo(map);
+// Live car: a separate layer, never part of the pothole data.
+const carLayer = L.layerGroup();
 let carMarker = null;
+let carAccuracy = null;
 
 // ---------------------------------------------------------------- filters
 const $ = (id) => document.getElementById(id);
@@ -24,7 +27,8 @@ document.querySelectorAll("#period button").forEach((b) =>
   }));
 ["f-car", "f-phone", "f-fixed"].forEach((id) => $(id).addEventListener("change", refresh));
 $("l-zones").addEventListener("change", () => toggleLayer(zonesLayer, $("l-zones").checked));
-$("l-car").addEventListener("change", () => carMarker && toggleLayer(carMarker, $("l-car").checked));
+$("l-car").addEventListener("change", () => toggleLayer(carLayer, $("l-car").checked));
+toggleLayer(carLayer, $("l-car").checked);
 
 function updateHalos() {
   document.getElementById("map").classList.toggle("zoomed-in", map.getZoom() >= 17);
@@ -55,6 +59,7 @@ function popupHtml(d) {
   if (d.sats != null) rows.push(["Satellites", `${d.sats}${d.hdop ? ` · HDOP ${d.hdop}` : ""}`]);
   rows.push(["Trigger", d.trigger === "model"
     ? `Model${d.confidence != null ? ` (${Math.round(d.confidence * 100)} %)` : ""}` : "Manual"]);
+  if (d.distance_m != null) rows.push(["Seen at", `${Math.round(d.distance_m * 100)} cm ahead of the car`]);
   rows.push(["Status", `<span class="badge ${d.status}">${d.status}</span>`]);
   const actions = ["new", "confirmed", "fixed"]
     .filter((s) => s !== d.status)
@@ -151,22 +156,65 @@ function drawZones(zones) {
 }
 
 // ---------------------------------------------------------------- live car
+// Position comes from the car GPS, or from the driver's phone when the car has
+// no fix (source = "phone_gps"). It is only shown, never stored as a pothole.
+const CAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 11l1.5-4.5A2 2 0 0 1 8.4 5h7.2a2 2 0 0 1 1.9 1.5L19 11h.5a1.5 1.5 0 0 1 1.5 1.5V17a1 1 0 0 1-1 1h-1a2 2 0 0 1-4 0H9a2 2 0 0 1-4 0H4a1 1 0 0 1-1-1v-4.5A1.5 1.5 0 0 1 4.5 11zm2.1 0h9.8l-1.2-3.6a.6.6 0 0 0-.6-.4H8.9a.6.6 0 0 0-.6.4z"/></svg>';
+const PHONE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 3v13h8V5zm4 14.2a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8z"/></svg>';
+
+function carIcon(state, viaPhone) {
+  const badge = viaPhone ? `<span class="car-src">${PHONE_SVG}</span>` : "";
+  return L.divIcon({
+    className: "",
+    html: `<div class="car-icon ${state}">${CAR_SVG}${badge}</div>`,
+    iconSize: [38, 38],
+    iconAnchor: [19, 19],
+  });
+}
+
 async function refreshCar() {
   try {
     const t = await API.telemetry();
     const online = !!t.online;
+    const hasPos = t.lat != null && t.lon != null;
+    const viaPhone = t.source === "phone_gps";
+    const acc = t.accuracy_m ? ` ±${Math.round(t.accuracy_m)} m` : "";
+
     $("car-dot").classList.toggle("on", online);
     $("car-label").textContent = !online ? "Car offline"
-      : t.fix ? `Car online · ${t.sats ?? 0} sats` : "Car online · no GPS fix";
-    if (t.lat == null) return;
-    const icon = L.divIcon({ className: "", html: `<div class="car-icon${online ? "" : " offline"}">🚗</div>`, iconSize: [34, 34] });
-    if (!carMarker) {
-      carMarker = L.marker([t.lat, t.lon], { icon, zIndexOffset: 1000 });
-      if ($("l-car").checked) carMarker.addTo(map);
-    } else {
-      carMarker.setLatLng([t.lat, t.lon]).setIcon(icon);
+      : !hasPos ? "Car online · no position"
+      : viaPhone ? `Car online · phone GPS${acc}`
+      : `Car online · car GPS · ${t.sats ?? 0} sats`;
+
+    if (!hasPos) {                       // keep the last position, greyed out
+      carMarker?.setIcon(carIcon("offline", false));
+      if (carAccuracy) { carLayer.removeLayer(carAccuracy); carAccuracy = null; }
+      return;
     }
-    carMarker.bindTooltip(`Pothole Pi car · ${t.speed_kmh ?? 0} km/h · updated ${t.age_s}s ago`);
+    const pos = [t.lat, t.lon];
+    const icon = carIcon(online ? (viaPhone ? "phone" : "live") : "offline", viaPhone);
+    if (!carMarker) {
+      carMarker = L.marker(pos, { icon, zIndexOffset: 1000, keyboard: false }).addTo(carLayer);
+    } else {
+      carMarker.setLatLng(pos).setIcon(icon);
+    }
+    carMarker.bindTooltip(
+      `<b>Pothole Pi car</b><br>${viaPhone ? `Position from the phone GPS${acc}` : `Car GPS · ${t.speed_kmh ?? 0} km/h`}` +
+      `<br>Updated ${t.age_s}s ago`);
+
+    // phone positions are less precise: show the accuracy radius
+    if (viaPhone && t.accuracy_m) {
+      if (!carAccuracy) {
+        carAccuracy = L.circle(pos, {
+          radius: t.accuracy_m, color: cssVar("--info"), weight: 1, dashArray: "4 4",
+          fillOpacity: 0.08, interactive: false,
+        }).addTo(carLayer);
+      } else {
+        carAccuracy.setLatLng(pos).setRadius(t.accuracy_m);
+      }
+    } else if (carAccuracy) {
+      carLayer.removeLayer(carAccuracy);
+      carAccuracy = null;
+    }
   } catch (e) {
     console.error(e);
   }

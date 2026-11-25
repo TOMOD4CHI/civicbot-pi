@@ -13,6 +13,7 @@ Client → car, one JSON message at a time. The app sends 10 per second while th
 | `{"type":"arcade","throttle":1,"steering":-0.3}` | Throttle/steering, mixed on the car |
 | `{"type":"stop"}` | Stop now |
 | `{"type":"ping"}` | Keeps the watchdog fed; the car answers `{"type":"pong"}` |
+| `{"type":"phone_location","lat":37.27,"lon":9.87,"accuracy":8}` | Phone position (sent every 2 s). Used for the live map marker only when the car GPS has no fix; expires after 10 s. Does **not** feed the watchdog and is never saved as a pothole |
 
 Replies: `{"type":"ack"}`, or `{"type":"error","message":...}` for a bad message. The car stops after 0.5 s without a message, and when the socket closes.
 
@@ -69,7 +70,7 @@ All fields are optional. The car's GPS is used if it has a fix less than 5 s old
   - top roads and cities
   - source, trigger and status splits
   - top zones, and the 20 most recent detections
-- `POST /api/telemetry`, `GET /api/telemetry/latest`: the car's live position.
+- `POST /api/telemetry`, `GET /api/telemetry/latest`: the car's live position, kept in memory only (never a detection). `source` is `car_gps`, `phone_gps` (fallback, with `accuracy_m`) or `null` when no position is known.
 
 ### Images and pages
 - `GET /images/{id}.jpg`: photo of the detection.

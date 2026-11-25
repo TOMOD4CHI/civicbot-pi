@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import base64
 import logging
+import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -25,6 +27,28 @@ class PhoneLocation:
     lat: float
     lon: float
     accuracy_m: float | None = None
+
+
+class PhoneLocationStore:
+    """
+    Latest phone position pushed by the app over the control WebSocket.
+    Only used as a fallback for the live car marker; never stored as a pothole.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._loc: PhoneLocation | None = None
+        self._at = 0.0
+
+    def update(self, loc: PhoneLocation) -> None:
+        with self._lock:
+            self._loc, self._at = loc, time.monotonic()
+
+    def latest(self, max_age_s: float) -> PhoneLocation | None:
+        with self._lock:
+            if self._loc is None or time.monotonic() - self._at > max_age_s:
+                return None
+            return self._loc
 
 
 class NoLocationError(Exception):
@@ -57,7 +81,7 @@ class Reporter:
 
     def build(self, phone: PhoneLocation | None, trigger: str = "manual",
               confidence: float | None = None, bbox: list[float] | None = None,
-              include_image: bool = True) -> dict:
+              include_image: bool = True, distance_m: float | None = None) -> dict:
         payload = choose_location(self.gps.latest(), phone, self.s.GPS_MAX_AGE_S)
         payload.update({
             "device_id": self.s.DEVICE_ID,
@@ -65,6 +89,7 @@ class Reporter:
             "trigger": trigger,
             "confidence": confidence,
             "bbox": bbox,
+            "distance_m": distance_m,
             "image_b64": None,
         })
         if include_image:

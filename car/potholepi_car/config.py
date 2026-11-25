@@ -73,6 +73,7 @@ class Settings:
     GPS_SERIAL_PORT: str = "/dev/serial0"
     GPS_BAUDRATE: int = 9600
     GPS_MAX_AGE_S: float = 5.0       # a car fix older than this is not used
+    PHONE_MAX_AGE_S: float = 10.0    # phone position (live-marker fallback) expires after this
 
     # --- Camera -------------------------------------------------------------------
     CAMERA_ENABLED: bool = True
@@ -90,9 +91,12 @@ class Settings:
 
     # --- Pothole detection (model not integrated yet) ------------------------------
     DETECTION_ENABLED: bool = False
-    DETECTION_MODEL_PATH: str = str(CAR_DIR / "models" / "pothole.pt")
-    DETECTION_MIN_CONFIDENCE: float = 0.5
-    DETECTION_COOLDOWN_S: float = 3.0   # min time between two automatic reports
+    # folder produced by `python -m training.train export` (model.ncnn.param / model.ncnn.bin)
+    DETECTION_MODEL_PATH: str = str(CAR_DIR / "models" / "pothole_ncnn_model")
+    # let vision slow/stop the car (two-tier rules in vision/robot/decisions.py); off until Gate B passes
+    VISION_SPEED_CONTROL: bool = False
+    # sessions recorded through POST /api/vision/record
+    SESSIONS_DIR: str = str(Path.home() / "sessions")
 
     @classmethod
     def from_env(cls) -> "Settings":
