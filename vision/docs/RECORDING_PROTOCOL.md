@@ -6,7 +6,7 @@ stopped (`sudo systemctl stop potholepi-car`) unless you record while driving.
 
 ## 0. Once: camera and mount
 1. Run `rpicam-hello --list-cameras` and send me the sensor name (imx219 = Camera Module 2, ov5647 = CM1, imx708 = CM3).
-2. Mount the lens **10 cm** above the floor, looking **straight ahead (0° tilt)**. This is how the robot is built. The upper half of the frame is then above the horizon, and the floor nearer than about 0.22–0.27 m is out of view. A downward tilt of about 15° would show more floor (DECISIONS D1.3). If you add a tilt, recalibrate. Don't move the camera after calibration. If you do, redo steps 1–3 below.
+2. Mount the lens **10 cm** above the floor, looking **straight ahead (0° tilt)**. The camera is mounted upside down on this robot, so every frame is rotated 180° in the camera pipeline (`CAMERA_ROTATE_180` in `robot/vision_config.py`, on by default; `POTHOLEPI_VISION_CAMERA_ROTATE_180=0` turns it off). The live stream, snapshots, `training.collect` and `robot.bench_ncnn --camera` all use it, so the floor is at the bottom of every frame. If you change it, redo the calibration. This is how the robot is built. The upper half of the frame is then above the horizon, and the floor nearer than about 0.22–0.27 m is out of view. A downward tilt of about 15° would show more floor (DECISIONS D1.3). If you add a tilt, recalibrate. Don't move the camera after calibration. If you do, redo steps 1–3 below.
 3. **Focus:** on Camera Module 1/2, turn the lens (with the small focus tool) until a printed text page at **0.5 m** is sharp. On Camera Module 3, `LENS_POSITION = 2.0` does it.
 
 ## 1. Calibration photos (10 min)

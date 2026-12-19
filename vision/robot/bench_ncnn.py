@@ -57,8 +57,11 @@ def main() -> None:
     cam = None
     if a.camera:
         from picamera2 import Picamera2
+
+        from robot.vision_config import VisionConfig, camera_transform_kwargs
         cam = Picamera2()
-        cam.configure(cam.create_video_configuration(main={"size": (640, 480), "format": "RGB888"}))
+        cam.configure(cam.create_video_configuration(main={"size": (640, 480), "format": "RGB888"},
+                                                     **camera_transform_kwargs(VisionConfig.from_env())))
         cam.start()
         get = lambda: cam.capture_array("main")[:, :, ::-1]   # BGR in memory -> RGB
     elif a.image:

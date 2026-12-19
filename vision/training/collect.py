@@ -112,9 +112,11 @@ def open_camera(controls: dict | None, fps: int = 15):
     # full-FOV sensor mode scaled to 640x480 (avoid a cropped mode: it would change the FOV)
     modes = sorted(cam.sensor_modes, key=lambda m: -m["size"][0] * m["size"][1])
     full = next((m for m in modes if abs(m["size"][0] / m["size"][1] - 4 / 3) < 0.02), modes[0])
+    from robot.vision_config import VisionConfig, camera_transform_kwargs
     cfg = cam.create_video_configuration(main={"size": (640, 480), "format": "RGB888"},
                                          raw={"size": full["size"]},
-                                         controls={"FrameRate": fps, **(controls or {})})
+                                         controls={"FrameRate": fps, **(controls or {})},
+                                         **camera_transform_kwargs(VisionConfig.from_env()))
     cam.configure(cfg)
     cam.start()
     return cam, {"sensor_mode": full["size"], "model": cam.camera_properties.get("Model")}

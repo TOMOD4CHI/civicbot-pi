@@ -92,6 +92,23 @@ def fixed_vision_controls() -> dict:
     return {}
 
 
+def vision_transform_kwargs() -> dict:
+    """The camera is mounted upside down: ``transform=`` for Picamera2 that rotates every frame 180 degrees.
+
+    The setting lives in vision_config (``CAMERA_ROTATE_180``) so the car, the recorder and the benchmark
+    always agree. If it cannot be read the camera still works, but the error is loud: an upside-down
+    image silently breaks the crop rows and the distance table.
+    """
+    try:
+        from ..services.detection import _vision_path
+        _vision_path()
+        from robot.vision_config import VisionConfig, camera_transform_kwargs
+        return camera_transform_kwargs(VisionConfig.from_env())
+    except Exception as e:
+        log.error("camera rotation NOT applied (%s): the image may be upside down", e)
+        return {}
+
+
 class PiCamera(BaseCamera):
     name = "picamera2"
 
@@ -110,6 +127,7 @@ class PiCamera(BaseCamera):
             main={"size": (self.s.CAMERA_WIDTH, self.s.CAMERA_HEIGHT), "format": "RGB888"},
             raw={"size": full["size"]},
             controls=controls,
+            **vision_transform_kwargs(),
         )
         self.cam.configure(cfg)
         self.cam.start_recording(MJPEGEncoder(), FileOutput(self.buffer), quality=Quality.HIGH)

@@ -21,12 +21,29 @@ class NotCalibratedError(RuntimeError):
     pass
 
 
+def camera_transform_kwargs(cfg: "VisionConfig") -> dict:
+    """Keyword arguments for Picamera2 ``create_video_configuration`` that undo the camera mounting.
+
+    ``{}`` when the camera is upright. ``libcamera`` only exists on the Pi, so it is imported
+    only when a rotation is really needed.
+    """
+    if not cfg.CAMERA_ROTATE_180:
+        return {}
+    from libcamera import Transform
+    return {"transform": Transform(hflip=1, vflip=1)}      # hflip + vflip == rotate 180 degrees
+
+
 @dataclass
 class VisionConfig:
     # ---- fixed facts ---------------------------------------------------------
     CAMERA_HEIGHT_M: float = 0.10
     FRAME_W: int = 640                    # capture size used by the car service
     FRAME_H: int = 480
+    # The camera is mounted upside down on this robot: rotate every frame 180 degrees in the
+    # camera pipeline (stream, snapshots, detector, recorded sessions, benchmark), so the floor is
+    # at the bottom. Set POTHOLEPI_VISION_CAMERA_ROTATE_180=0 if the camera is ever mounted upright.
+    # Changing it invalidates every calibration value below.
+    CAMERA_ROTATE_180: bool = True
 
     # ---- CALIBRATION (None until measured on the robot) ---------------------------
     CAMERA_MODEL: str | None = None       # e.g. "imx219" (Camera Module 2)
