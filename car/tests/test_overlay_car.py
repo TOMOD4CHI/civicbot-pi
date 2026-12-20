@@ -78,7 +78,7 @@ def test_worker_stores_a_candidate_box_on_the_first_frame():
     (b,) = w.current_boxes(now=1.0)
     assert b.tier == "candidate"
     assert b.box == (100, 265, 180, 325)
-    assert b.range == "in" and b.distance_m == pytest.approx(0.4, abs=0.05)
+    assert b.distance_range == "in" and b.distance_m == pytest.approx(0.4, abs=0.05)
 
 
 def test_box_becomes_confirmed_after_three_hits():
@@ -189,9 +189,55 @@ def test_a_new_frame_is_drawn_again(cam, monkeypatch):
     assert len(calls) == 2
 
 
-def test_get_frame_for_the_recorder_is_not_touched_by_the_overlay(cam):
-    cam.overlay_source = lambda: [BOX]
-    assert cam.get_frame() is None                  # base camera has no raw frame; real cameras return the clean array
+class FrameCam(Cam):
+    """Like the real cameras: a raw RGB frame for the detector and the recorder next to the JPEG stream."""
+
+    def __init__(self, settings):
+        super().__init__(settings)
+        self.frame = np.full((480, 640, 3), 7, np.uint8)
+
+    def get_frame(self):
+        return self.frame
+
+
+def test_recorder_and_detector_frames_are_never_drawn_on():
+    c = FrameCam(Settings())
+    c.buffer.write(jpeg_bytes())
+    c.overlay_source = lambda: [BOX]
+    before = c.frame.copy()
+    c.get_jpeg(overlay=True)
+    next(c.stream())
+    assert c.get_frame() is c.frame                 # the very same array, not a copy with boxes
+    assert np.array_equal(c.get_frame(), before)
+
+
+def test_detection_to_stream_end_to_end():
+    """Fake detector -> worker -> camera stream: the box lands where the detector saw it."""
+    w = make_worker()
+    w.step(object(), now=time.monotonic())
+    c = Cam(Settings())
+    c.buffer.write(jpeg_bytes())
+    c.overlay_source = w.current_boxes
+    img = cv2.imdecode(np.frombuffer(c.get_jpeg(overlay=True), np.uint8), cv2.IMREAD_COLOR)
+    # detection box (100, 265)-(180, 325): amber candidate outline on the left edge, mid-height
+    b, g, r = (int(v) for v in img[295, 100])
+    assert r > 200 and g > 150 and b < 90
+    assert cv2.imdecode(np.frombuffer(c.get_jpeg(), np.uint8), cv2.IMREAD_COLOR)[295, 100].tolist() == [128, 128, 128]
+
+
+def test_a_source_that_fails_every_frame_logs_once(cam, caplog):
+    import robot.overlay as overlay
+
+    overlay._last_error_log = 0.0
+
+    def boom():
+        raise RuntimeError("detector exploded")
+
+    cam.overlay_source = boom
+    with caplog.at_level("ERROR"):
+        for _ in range(50):
+            assert cam.get_jpeg(overlay=True) == cam.raw
+    assert len([r for r in caplog.records if r.levelname == "ERROR"]) == 1
 
 
 # ---- wiring and API (tasks 6, 7): need fastapi, so they run on the Pi ----------------------------------
@@ -216,13 +262,17 @@ def test_api_vision_reports_overlay_off_when_detection_is_off(client_factory):
         assert body["boxes"] == []
 
 
-def test_snapshot_and_stream_unchanged_without_detection(client_factory):
+def test_snapshot_has_no_overlay_hook_without_detection(client_factory):
     with client_factory() as c:
-        time.sleep(0.5)
+        cam_ = c.app.state.rt.camera
+        deadline = time.monotonic() + 5
+        while not cam_.ok and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert cam_.ok
         r = c.get("/snapshot.jpg")
         assert r.status_code == 200
         assert r.headers["content-type"] == "image/jpeg"
-        assert c.app.state.rt.camera.overlay_source is None
+        assert cam_.overlay_source is None             # nothing is drawn: the plain camera frames are served
 
 
 def test_api_vision_lists_boxes_with_documented_fields(client_factory):

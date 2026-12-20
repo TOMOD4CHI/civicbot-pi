@@ -1,7 +1,8 @@
 """
 Vision endpoints: detector state, and session recording while driving (source D).
 
-    GET  /api/vision                -> detector state, last decision, FPS, recording state
+    GET  /api/vision                -> detector state, last decision, FPS, recording state,
+                                       overlay on/off and the boxes currently drawn on the stream
     POST /api/vision/record         {"domain": "mock|real|empty", "lighting": "...", "floor": "...", "notes": "..."}
     POST /api/vision/record/stop
 Recording saves full 640x480 frames at 6 FPS with the same SessionRecorder as
@@ -34,9 +35,7 @@ def vision_status(request: Request):
     rt = request.app.state.rt
     rec = getattr(rt, "recorder", None)
     now = time.monotonic()
-    boxes = [{"tier": b.tier, "conf": round(b.conf, 3), "box": [round(v, 1) for v in b.box],
-              "distance_cm": None if b.distance_m is None else round(b.distance_m * 100, 1),
-              "range": b.range, "age_s": round(now - b.t, 2)} for b in rt.detection.current_boxes(now)]
+    boxes = [b.to_dict(now) for b in rt.detection.current_boxes(now)]
     return {"active": rt.detection.active, **rt.detection.last, "reports": rt.detection.reports,
             "overlay": rt.detection.overlay is not None, "boxes": boxes,
             "speed_control": rt.settings.VISION_SPEED_CONTROL, "drive_limit": rt.drive.status()["limit"],

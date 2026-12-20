@@ -56,6 +56,7 @@ class BaseCamera:
         self.overlay_source = None
         self._view_lock = threading.Lock()
         self._view: tuple | None = None        # (source jpeg, boxes, drawn jpeg): one drawing per frame
+        self._overlay_mod = None               # robot.overlay, imported once on first use
 
     def start(self) -> None: ...
     def stop(self) -> None: ...
@@ -81,15 +82,23 @@ class BaseCamera:
             with self._view_lock:
                 if self._view is not None and self._view[0] is jpg and self._view[1] == boxes:
                     return self._view[2]
-                from ..services.detection import _vision_path
-                _vision_path()
-                import robot.overlay as overlay
-                drawn = overlay.apply_to_jpeg(jpg, list(boxes))
+                drawn = self._overlay_module().apply_to_jpeg(jpg, list(boxes))
                 self._view = (jpg, boxes, drawn)
                 return drawn
         except Exception:
-            log.exception("overlay failed; showing the plain frame")
+            try:
+                self._overlay_module().log_failure("overlay failed; showing the plain frame")
+            except Exception:
+                log.error("overlay unavailable; showing the plain frame", exc_info=True)
             return jpg
+
+    def _overlay_module(self):
+        if self._overlay_mod is None:
+            from ..services.detection import _vision_path
+            _vision_path()
+            import robot.overlay as overlay
+            self._overlay_mod = overlay
+        return self._overlay_mod
 
     def get_frame(self):
         return None

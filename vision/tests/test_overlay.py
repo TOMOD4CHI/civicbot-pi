@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from robot.ground_distance import GroundDistance
-from robot.overlay import (CANDIDATE_BGR, CONFIRMED_BGR, OverlayBox, OverlayStore, apply_to_jpeg,
+from robot.overlay import (CANDIDATE_BGR, CONFIRMED_BGR, LABEL_FONT, LABEL_SCALE, OverlayBox, OverlayStore, apply_to_jpeg,
                            draw_boxes, label_for, make_boxes)
 from robot.vision_config import VisionConfig
 
@@ -64,23 +64,23 @@ def test_tier_comes_from_the_track(dist):
 @pytest.mark.parametrize("row,metres", [(379, 0.3), (325, 0.4), (293, 0.5), (269, 0.6), (240, 0.8), (222, 1.0)])
 def test_distance_within_5cm_at_every_calibrated_row(dist, row, metres):
     (b,) = make_boxes(result(track((100, row - 60, 180, row))), dist, now=1.0)
-    assert b.range == "in"
+    assert b.distance_range == "in"
     assert abs(b.distance_m - metres) <= 0.05
 
 
 def test_closer_than_calibrated_range_is_near_with_no_number(dist):
     (b,) = make_boxes(result(track((100, 300, 180, 400))), dist, now=1.0)     # bottom row 400 > 379
-    assert (b.range, b.distance_m) == ("near", None)
+    assert (b.distance_range, b.distance_m) == ("near", None)
 
 
 def test_beyond_calibrated_range_is_far_with_no_number(dist):
     (b,) = make_boxes(result(track((100, 150, 160, 200))), dist, now=1.0)     # bottom row 200 < 222
-    assert (b.range, b.distance_m) == ("far", None)
+    assert (b.distance_range, b.distance_m) == ("far", None)
 
 
 def test_without_distance_calibration_range_is_unknown():
     (b,) = make_boxes(result(track((100, 150, 160, 250))), None, now=1.0)
-    assert (b.range, b.distance_m) == ("unknown", None)
+    assert (b.distance_range, b.distance_m) == ("unknown", None)
 
 
 def test_only_the_three_nearest_are_kept(dist):
@@ -160,19 +160,47 @@ def test_confirmed_outline_is_thicker_than_candidate():
     assert edge_width("confirmed") > edge_width("candidate")
 
 
-def test_label_is_drawn_near_the_box():
-    img = gray_frame()
-    out = draw_boxes(img, [OverlayBox("confirmed", 0.7, (200, 300, 300, 380), 0.5, "in", 0.0)])
-    changed = np.any(out != img, axis=2)
-    ys, xs = np.nonzero(changed)
-    assert ys.min() < 300                                                      # a label chip sits above the box
-    assert xs.min() >= 190 and ys.max() <= 390
+def chip_geometry(text, x1, y1, w=640, h=480):
+    """Where draw_boxes puts the label chip (same arithmetic as the drawing code)."""
+    (tw, th), base = cv2.getTextSize(text, LABEL_FONT, LABEL_SCALE, 1)
+    chip_h = th + base + 6
+    cx = max(0, min(x1, w - tw - 6))
+    cy = y1 - chip_h if y1 - chip_h >= 0 else min(y1 + 1, h - chip_h)
+    return cx, cy, tw + 6, chip_h
 
 
-def test_box_at_the_top_edge_keeps_its_label_inside_the_frame():
-    out = draw_boxes(gray_frame(), [OverlayBox("confirmed", 0.7, (100, 2, 200, 80), 0.5, "in", 0.0)])
-    assert out.shape == (480, 640, 3)
-    assert np.any(out[:30] != 128)                                             # label placed inside, not cut away
+def test_label_chip_is_drawn_above_the_box():
+    b = OverlayBox("confirmed", 0.7, (200, 300, 300, 380), 0.5, "in", 0.0)
+    out = draw_boxes(gray_frame(), [b])
+    cx, cy, cw, ch = chip_geometry(label_for(b), 200, 300)
+    assert cy < 300 and cy + ch <= 300                                          # entirely above the box line
+    assert tuple(out[cy + 1, cx + 1]) == (0, 0, 0)                              # the black chip
+    assert tuple(out[cy + ch - 1, cx + cw - 1]) == (0, 0, 0)
+    chip = out[cy:cy + ch, cx:cx + cw].astype(int)
+    assert np.any((chip[:, :, 2] > 100) & (chip[:, :, 0] < 60))                   # anti-aliased text in the tier colour
+
+
+def test_label_chip_moves_inside_the_box_at_the_top_edge():
+    b = OverlayBox("confirmed", 0.7, (100, 2, 200, 80), 0.5, "in", 0.0)
+    out = draw_boxes(gray_frame(), [b])
+    cx, cy, cw, ch = chip_geometry(label_for(b), 100, 2)
+    assert 0 <= cy and cy + ch <= 480
+    assert tuple(out[cy + 1, cx + 1]) == (0, 0, 0)
+
+
+def test_label_chip_is_clamped_at_the_right_edge():
+    b = OverlayBox("confirmed", 0.7, (620, 300, 639, 380), 0.5, "in", 0.0)
+    out = draw_boxes(gray_frame(), [b])
+    cx, cy, cw, ch = chip_geometry(label_for(b), 620, 300)
+    assert cx >= 0 and cx + cw <= 640                                           # not pushed out of the frame
+    assert tuple(out[cy + 1, cx + cw - 1]) == (0, 0, 0)
+
+
+def test_removing_the_label_would_be_noticed():
+    b = OverlayBox("confirmed", 0.7, (200, 300, 300, 380), 0.5, "in", 0.0)
+    out = draw_boxes(gray_frame(), [b])
+    cx, cy, cw, ch = chip_geometry(label_for(b), 200, 300)
+    assert not np.array_equal(out[cy:cy + ch, cx:cx + cw], gray_frame()[cy:cy + ch, cx:cx + cw])
 
 
 @pytest.mark.parametrize("box", [(-30, -30, 50, 50), (600, 440, 700, 520), (-100, -100, 800, 600), (50, 50, 50, 50)])
@@ -223,3 +251,40 @@ def test_apply_returns_the_original_bytes_if_drawing_fails(monkeypatch):
     raw = jpeg(gray_frame())
     box = OverlayBox("confirmed", 0.7, (200, 300, 300, 380), 0.5, "in", 0.0)
     assert overlay.apply_to_jpeg(raw, [box]) == raw
+
+
+# ---- review fixes ---------------------------------------------------------------------------------
+
+def test_boxes_with_non_finite_coordinates_are_dropped(dist):
+    bad = [track((float("nan"), 200, 160, 300)), track((100, 200, float("inf"), 300)),
+           track((100, 200, 160, 300), conf=float("nan"))]
+    good = track((300, 200, 360, 300))
+    boxes = make_boxes(result(*bad, good), dist, now=1.0)
+    assert [b.box for b in boxes] == [(300.0, 200.0, 360.0, 300.0)]
+
+
+@pytest.mark.parametrize("cap", [0, -1, -5])
+def test_a_zero_or_negative_cap_draws_nothing(dist, cap):
+    two = result(track((100, 200, 160, 300)), track((300, 200, 360, 280)))
+    assert make_boxes(two, dist, now=1.0, max_boxes=cap) == []
+
+
+def test_to_dict_has_the_documented_fields():
+    b = OverlayBox("confirmed", 0.6234, (100.04, 265.0, 180.0, 325.0), 0.4012, "in", 10.0)
+    assert b.to_dict(now=10.08) == {"tier": "confirmed", "conf": 0.623, "box": [100.0, 265.0, 180.0, 325.0],
+                                    "distance_cm": 40.1, "range": "in", "age_s": 0.08}
+    near = OverlayBox("candidate", 0.4, (1, 2, 3, 4), None, "near", 10.0).to_dict(now=10.0)
+    assert near["distance_cm"] is None and near["range"] == "near"
+
+
+def test_a_failure_every_frame_is_logged_only_once_in_a_while(monkeypatch, caplog):
+    import robot.overlay as overlay
+
+    monkeypatch.setattr(overlay, "draw_boxes", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
+    raw = jpeg(gray_frame())
+    box = OverlayBox("confirmed", 0.7, (200, 300, 300, 380), 0.5, "in", 0.0)
+    monkeypatch.setattr(overlay, "_last_error_log", 0.0)
+    with caplog.at_level("ERROR"):
+        for _ in range(50):
+            assert overlay.apply_to_jpeg(raw, [box]) == raw
+    assert len([r for r in caplog.records if r.levelname == "ERROR"]) == 1

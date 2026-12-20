@@ -85,7 +85,8 @@ class VisionConfig:
 
     # ---- live stream overlay (boxes drawn on the car's MJPEG stream and snapshots) -------------
     OVERLAY: bool = True                  # POTHOLEPI_VISION_OVERLAY=0 turns it off
-    OVERLAY_MAX_AGE_S: float = 0.5        # boxes older than this are not drawn
+    OVERLAY_MAX_AGE_S: float = 0.5        # boxes older than this are not drawn. They are timed from the frame the
+                                          # detector saw, so a pass slower than this (< 2 FPS) never shows boxes
     OVERLAY_MAX_BOXES: int = 3            # the nearest N boxes
 
     extra: dict = field(default_factory=dict, repr=False)

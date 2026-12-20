@@ -101,8 +101,9 @@ class DetectionWorker:
         # latest boxes for the live-stream overlay (None when the overlay is off or nothing detects)
         self.overlay = None
         if isinstance(detector, VisionPipeline) and detector.cfg.OVERLAY:
-            from robot.overlay import OverlayStore
+            from robot.overlay import OverlayStore, make_boxes
             self.overlay = OverlayStore()
+            self._make_boxes = make_boxes
         self.last = {"state": "off", "action": None, "reason": getattr(detector, "reason", ""), "fps": 0.0}
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="detector", daemon=True)
@@ -138,8 +139,7 @@ class DetectionWorker:
             dec = p.policy.on_frame(fr, now)
             self.last["state"] = fr.state
             if self.overlay is not None:
-                from robot.overlay import make_boxes
-                self.overlay.set(make_boxes(fr, p.distance, now, p.cfg.OVERLAY_MAX_BOXES))
+                self.overlay.set(self._make_boxes(fr, p.distance, now, p.cfg.OVERLAY_MAX_BOXES))
         if self.drive is not None and self.s.VISION_SPEED_CONTROL:
             self.drive.set_limit(dec.limit, dec.reason)
         self.last.update(action=dec.action, reason=dec.reason)
