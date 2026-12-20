@@ -170,11 +170,17 @@ def box_with(x1, y1, x2, y2):
     return OverlayBox("confirmed", 0.7, (x1, y1, x2, y2), 0.5, "in", 0.0)
 
 
-@pytest.mark.parametrize("x1,y1", [(0, 0), (2, 2), (200, 300), (620, 300), (639, 479), (630, 5), (10, 470), (-40, -40)])
+@pytest.mark.parametrize("x1,y1", [(0, 0), (2, 2), (200, 300), (620, 300), (639, 479), (630, 5), (10, 470), (-40, -40),
+                                   (100, 481), (100, 700)])
 def test_chip_rect_always_stays_inside_the_frame(x1, y1):
     cx, cy, cw, ch = label_chip_rect(label_for(box_with(x1, y1, x1 + 50, y1 + 50)), x1, y1, 640, 480)
     assert 0 <= cx and cx + cw <= 640
     assert 0 <= cy and cy + ch <= 480
+
+
+def test_chip_rect_fits_a_very_short_frame():
+    cx, cy, cw, ch = label_chip_rect("pothole 70%  50 cm", 10, 5, 640, 24)
+    assert 0 <= cy and cy + ch <= 24
 
 
 def test_chip_rect_sits_above_the_box_when_there_is_room():
@@ -303,7 +309,7 @@ def test_a_failure_every_frame_is_logged_only_once_in_a_while(monkeypatch, caplo
     monkeypatch.setattr(overlay, "draw_boxes", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
     raw = jpeg(gray_frame())
     box = OverlayBox("confirmed", 0.7, (200, 300, 300, 380), 0.5, "in", 0.0)
-    monkeypatch.setattr(overlay, "_last_error_log", 0.0)
+    monkeypatch.setattr(overlay, "_last_error_log", float("-inf"))
     with caplog.at_level("ERROR"):
         for _ in range(50):
             assert overlay.apply_to_jpeg(raw, [box]) == raw

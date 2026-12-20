@@ -57,6 +57,7 @@ class BaseCamera:
         self._view_lock = threading.Lock()
         self._view: tuple | None = None        # (source jpeg, boxes, drawn jpeg): one drawing per frame
         self._overlay_mod = None               # robot.overlay, imported once on first use
+        self._import_lock = threading.Lock()
 
     def start(self) -> None: ...
     def stop(self) -> None: ...
@@ -94,17 +95,22 @@ class BaseCamera:
             return jpg
 
     def _overlay_module(self):
-        if self._overlay_mod is None:
-            try:
-                from ..services.detection import _vision_path
-                _vision_path()
-                import robot.overlay as overlay
-            except Exception:
-                self.overlay_source = None                    # cannot draw at all: switch off, say so once
-                log.exception("overlay unavailable; turned off, the stream shows plain frames")
-                raise
-            self._overlay_mod = overlay
-        return self._overlay_mod
+        # In practice the import cannot fail here: DetectionWorker imports robot.overlay before it sets
+        # overlay_source. This is a safety net that switches the overlay off (once) instead of breaking the stream.
+        with self._import_lock:
+            if self._overlay_mod is None:
+                if self.overlay_source is None:
+                    raise RuntimeError("overlay switched off")        # another thread already latched it
+                try:
+                    from ..services.detection import _vision_path
+                    _vision_path()
+                    import robot.overlay as overlay
+                except Exception:
+                    self.overlay_source = None
+                    log.exception("overlay unavailable; turned off, the stream shows plain frames")
+                    raise
+                self._overlay_mod = overlay
+            return self._overlay_mod
 
     def get_frame(self):
         return None

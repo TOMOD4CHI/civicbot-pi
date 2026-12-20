@@ -127,12 +127,12 @@ def label_for(b: OverlayBox) -> str:
 
 def label_chip_rect(text: str, x1: int, y1: int, w: int, h: int) -> tuple[int, int, int, int]:
     """(x, y, width, height) of the label's background chip: above the box, or just inside it when the box
-    touches the top of the frame; always whole inside the frame."""
+    touches the top of the frame; always whole inside the frame (the last clamp covers boxes outside it)."""
     (tw, th), base = cv2.getTextSize(text, LABEL_FONT, LABEL_SCALE, 1)
     cw, ch = tw + 6, th + base + 6
     cx = max(0, min(x1, w - cw))
-    cy = y1 - ch if y1 - ch >= 0 else max(0, min(y1 + 1, h - ch))
-    return cx, cy, cw, ch
+    cy = y1 - ch if y1 - ch >= 0 else y1 + 1
+    return cx, max(0, min(cy, h - ch)), cw, ch
 
 
 def draw_boxes(img_bgr: np.ndarray, boxes: list[OverlayBox]) -> np.ndarray:
