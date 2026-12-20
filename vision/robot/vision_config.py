@@ -83,6 +83,11 @@ class VisionConfig:
     FRAME_TIMEOUT_S: float = 1.0          # stop when frames stop arriving
     STOP_HOLD_S: float = 2.0              # how long a confirmed pothole holds the stop
 
+    # ---- live stream overlay (boxes drawn on the car's MJPEG stream and snapshots) -------------
+    OVERLAY: bool = True                  # POTHOLEPI_VISION_OVERLAY=0 turns it off
+    OVERLAY_MAX_AGE_S: float = 0.5        # boxes older than this are not drawn
+    OVERLAY_MAX_BOXES: int = 3            # the nearest N boxes
+
     extra: dict = field(default_factory=dict, repr=False)
 
     def require(self, *names: str) -> tuple:
