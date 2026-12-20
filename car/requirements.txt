@@ -1,6 +1,7 @@
 # Pothole Pi - car service (Raspberry Pi 4)
 # gpiozero, lgpio and picamera2 come from apt (see scripts/setup_pi.sh);
 # the venv is created with --system-site-packages so it can see them.
+# Python 3.11 or newer (the overlay uses enum.StrEnum)
 fastapi>=0.110
 uvicorn[standard]>=0.29
 websockets>=12

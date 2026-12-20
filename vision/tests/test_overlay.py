@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 from robot.ground_distance import GroundDistance
-from robot.overlay import (CANDIDATE_BGR, CONFIRMED_BGR, LABEL_FONT, LABEL_SCALE, OverlayBox, OverlayStore, apply_to_jpeg,
-                           draw_boxes, label_for, make_boxes)
+from robot.overlay import (CANDIDATE_BGR, CONFIRMED_BGR, OverlayBox, OverlayStore, apply_to_jpeg,
+                           draw_boxes, label_chip_rect, label_for, make_boxes)
 from robot.vision_config import VisionConfig
 
 # the table measured on the car (tape marks 30, 40, 50, 60, 80, 100 cm)
@@ -160,46 +160,66 @@ def test_confirmed_outline_is_thicker_than_candidate():
     assert edge_width("confirmed") > edge_width("candidate")
 
 
-def chip_geometry(text, x1, y1, w=640, h=480):
-    """Where draw_boxes puts the label chip (same arithmetic as the drawing code)."""
-    (tw, th), base = cv2.getTextSize(text, LABEL_FONT, LABEL_SCALE, 1)
-    chip_h = th + base + 6
-    cx = max(0, min(x1, w - tw - 6))
-    cy = y1 - chip_h if y1 - chip_h >= 0 else min(y1 + 1, h - chip_h)
-    return cx, cy, tw + 6, chip_h
+def black_bbox(out):
+    """(x0, y0, x1, y1) of the pure-black pixels (the label chip) on the gray test frame, inclusive."""
+    ys, xs = np.nonzero(np.all(out == 0, axis=2))
+    return int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
 
 
-def test_label_chip_is_drawn_above_the_box():
-    b = OverlayBox("confirmed", 0.7, (200, 300, 300, 380), 0.5, "in", 0.0)
-    out = draw_boxes(gray_frame(), [b])
-    cx, cy, cw, ch = chip_geometry(label_for(b), 200, 300)
-    assert cy < 300 and cy + ch <= 300                                          # entirely above the box line
-    assert tuple(out[cy + 1, cx + 1]) == (0, 0, 0)                              # the black chip
-    assert tuple(out[cy + ch - 1, cx + cw - 1]) == (0, 0, 0)
-    chip = out[cy:cy + ch, cx:cx + cw].astype(int)
-    assert np.any((chip[:, :, 2] > 100) & (chip[:, :, 0] < 60))                   # anti-aliased text in the tier colour
+def box_with(x1, y1, x2, y2):
+    return OverlayBox("confirmed", 0.7, (x1, y1, x2, y2), 0.5, "in", 0.0)
 
 
-def test_label_chip_moves_inside_the_box_at_the_top_edge():
-    b = OverlayBox("confirmed", 0.7, (100, 2, 200, 80), 0.5, "in", 0.0)
-    out = draw_boxes(gray_frame(), [b])
-    cx, cy, cw, ch = chip_geometry(label_for(b), 100, 2)
+@pytest.mark.parametrize("x1,y1", [(0, 0), (2, 2), (200, 300), (620, 300), (639, 479), (630, 5), (10, 470), (-40, -40)])
+def test_chip_rect_always_stays_inside_the_frame(x1, y1):
+    cx, cy, cw, ch = label_chip_rect(label_for(box_with(x1, y1, x1 + 50, y1 + 50)), x1, y1, 640, 480)
+    assert 0 <= cx and cx + cw <= 640
     assert 0 <= cy and cy + ch <= 480
-    assert tuple(out[cy + 1, cx + 1]) == (0, 0, 0)
 
 
-def test_label_chip_is_clamped_at_the_right_edge():
-    b = OverlayBox("confirmed", 0.7, (620, 300, 639, 380), 0.5, "in", 0.0)
+def test_chip_rect_sits_above_the_box_when_there_is_room():
+    cx, cy, cw, ch = label_chip_rect("pothole 70%  50 cm", 200, 300, 640, 480)
+    assert cy + ch == 300 and cx == 200
+
+
+def test_chip_rect_moves_inside_the_box_when_there_is_no_room_above():
+    cx, cy, cw, ch = label_chip_rect("pothole 70%  50 cm", 100, 2, 640, 480)
+    assert cy == 3                                                              # one pixel below the top edge of the box
+
+
+def test_chip_rect_is_pushed_left_at_the_right_edge():
+    cx, cy, cw, ch = label_chip_rect("pothole 70%  50 cm", 620, 300, 640, 480)
+    assert cx + cw == 640 and cx < 620
+
+
+def test_rendered_chip_is_above_the_box():
+    b = box_with(200, 300, 300, 380)
     out = draw_boxes(gray_frame(), [b])
-    cx, cy, cw, ch = chip_geometry(label_for(b), 620, 300)
-    assert cx >= 0 and cx + cw <= 640                                           # not pushed out of the frame
-    assert tuple(out[cy + 1, cx + cw - 1]) == (0, 0, 0)
+    cx, cy, cw, ch = label_chip_rect(label_for(b), 200, 300, 640, 480)
+    assert black_bbox(out) == (cx, cy, cx + cw - 1, cy + ch - 1)
+    assert cy + ch <= 300
+    chip = out[cy:cy + ch, cx:cx + cw].astype(int)
+    assert np.any((chip[:, :, 2] > 100) & (chip[:, :, 0] < 60))                # anti-aliased text in the tier colour
+
+
+def test_rendered_chip_moves_inside_the_box_at_the_top_edge():
+    out = draw_boxes(gray_frame(), [box_with(100, 2, 200, 80)])
+    x0, y0, x1, y1 = black_bbox(out)
+    assert y0 == 3                                                              # inside the box, not cut off at row 0
+
+
+def test_rendered_chip_is_clamped_whole_at_the_right_edge():
+    b = box_with(620, 300, 639, 380)
+    out = draw_boxes(gray_frame(), [b])
+    cx, cy, cw, ch = label_chip_rect(label_for(b), 620, 300, 640, 480)
+    x0, y0, x1, y1 = black_bbox(out)
+    assert x1 == 639 and x1 - x0 + 1 == cw                                      # full chip width, not clipped by the frame
 
 
 def test_removing_the_label_would_be_noticed():
     b = OverlayBox("confirmed", 0.7, (200, 300, 300, 380), 0.5, "in", 0.0)
     out = draw_boxes(gray_frame(), [b])
-    cx, cy, cw, ch = chip_geometry(label_for(b), 200, 300)
+    cx, cy, cw, ch = label_chip_rect(label_for(b), 200, 300, 640, 480)
     assert not np.array_equal(out[cy:cy + ch, cx:cx + cw], gray_frame()[cy:cy + ch, cx:cx + cw])
 
 

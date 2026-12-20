@@ -220,15 +220,15 @@ def test_detection_to_stream_end_to_end():
     c.overlay_source = w.current_boxes
     img = cv2.imdecode(np.frombuffer(c.get_jpeg(overlay=True), np.uint8), cv2.IMREAD_COLOR)
     # detection box (100, 265)-(180, 325): amber candidate outline on the left edge, mid-height
-    b, g, r = (int(v) for v in img[295, 100])
-    assert r > 200 and g > 150 and b < 90
+    b, g, r = (int(v) for v in img[290:300, 100].mean(axis=0))                  # a small patch, JPEG blurs colours
+    assert r > 180 and g > 130 and b < 110
     assert cv2.imdecode(np.frombuffer(c.get_jpeg(), np.uint8), cv2.IMREAD_COLOR)[295, 100].tolist() == [128, 128, 128]
 
 
-def test_a_source_that_fails_every_frame_logs_once(cam, caplog):
+def test_a_source_that_fails_every_frame_logs_once(cam, caplog, monkeypatch):
     import robot.overlay as overlay
 
-    overlay._last_error_log = 0.0
+    monkeypatch.setattr(overlay, "_last_error_log", float("-inf"))
 
     def boom():
         raise RuntimeError("detector exploded")
@@ -296,3 +296,19 @@ def test_api_vision_distance_is_null_out_of_range(client_factory):
         rt.detection.overlay.set([OverlayBox("candidate", 0.4, (10, 300, 90, 410), None, "near", time.monotonic())])
         (b,) = c.get("/api/vision").json()["boxes"]
         assert b["range"] == "near" and b["distance_cm"] is None
+
+
+def test_if_the_overlay_cannot_be_imported_it_switches_off_and_logs_once(cam, caplog, monkeypatch):
+    import potholepi_car.services.detection as det
+
+    def no_vision():
+        raise ImportError("vision package missing")
+
+    monkeypatch.setattr(det, "_vision_path", no_vision)
+    monkeypatch.setattr(cam, "_overlay_mod", None)
+    cam.overlay_source = lambda: [BOX]
+    with caplog.at_level("ERROR"):
+        for _ in range(20):
+            assert cam.get_jpeg(overlay=True) == cam.raw
+    assert cam.overlay_source is None
+    assert len([r for r in caplog.records if r.levelname == "ERROR"]) == 1

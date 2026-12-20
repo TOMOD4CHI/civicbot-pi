@@ -30,7 +30,8 @@ LABEL_FONT = cv2.FONT_HERSHEY_SIMPLEX
 LABEL_SCALE = 0.5
 JPEG_QUALITY = 85
 LOG_EVERY_S = 10.0                # a failure that repeats every frame is logged at most this often
-_last_error_log = 0.0
+_last_error_log = -math.inf     # time.monotonic() counts from boot, so "never logged" must be -inf, not 0
+_log_lock = threading.Lock()
 
 
 class Tier(StrEnum):
@@ -49,18 +50,20 @@ def log_failure(message: str) -> None:
     """Log an overlay failure with its traceback, but only every LOG_EVERY_S seconds (it can repeat per frame)."""
     global _last_error_log
     now = time.monotonic()
-    if now - _last_error_log >= LOG_EVERY_S:
+    with _log_lock:
+        if now - _last_error_log < LOG_EVERY_S:
+            return
         _last_error_log = now
-        log.exception(message)
+    log.exception(message)
 
 
 @dataclass(frozen=True)
 class OverlayBox:
-    tier: str                       # Tier
+    tier: Tier
     conf: float
     box: tuple                      # x1, y1, x2, y2 in full-frame pixels
     distance_m: float | None        # None outside the calibrated rows (or without calibration)
-    distance_range: str             # DistanceRange
+    distance_range: DistanceRange
     t: float                        # time.monotonic() of the frame the detector saw (not of publishing)
 
     def to_dict(self, now: float) -> dict:
@@ -113,11 +116,23 @@ def label_for(b: OverlayBox) -> str:
     text = f"pothole {round(b.conf * 100)}%"
     if b.distance_range == DistanceRange.IN and b.distance_m is not None:
         return f"{text}  {round(b.distance_m * 100)} cm"
+    # The 30 cm and 1 m below are the nearest and farthest tape marks of the distance table (spec: 0.3-1.0 m);
+    # make_boxes decides near/far from that table's rows, so change both together.
     if b.distance_range == DistanceRange.NEAR:
         return f"{text}  <30 cm"
     if b.distance_range == DistanceRange.FAR:
         return f"{text}  >1 m"
     return text
+
+
+def label_chip_rect(text: str, x1: int, y1: int, w: int, h: int) -> tuple[int, int, int, int]:
+    """(x, y, width, height) of the label's background chip: above the box, or just inside it when the box
+    touches the top of the frame; always whole inside the frame."""
+    (tw, th), base = cv2.getTextSize(text, LABEL_FONT, LABEL_SCALE, 1)
+    cw, ch = tw + 6, th + base + 6
+    cx = max(0, min(x1, w - cw))
+    cy = y1 - ch if y1 - ch >= 0 else max(0, min(y1 + 1, h - ch))
+    return cx, cy, cw, ch
 
 
 def draw_boxes(img_bgr: np.ndarray, boxes: list[OverlayBox]) -> np.ndarray:
@@ -131,11 +146,9 @@ def draw_boxes(img_bgr: np.ndarray, boxes: list[OverlayBox]) -> np.ndarray:
         cv2.rectangle(out, (x1, y1), (x2, y2), colour, CONFIRMED_THICKNESS if confirmed else CANDIDATE_THICKNESS)
 
         text = label_for(b)
-        (tw, th), base = cv2.getTextSize(text, LABEL_FONT, LABEL_SCALE, 1)
-        chip_h = th + base + 6
-        cx = max(0, min(x1, w - tw - 6))
-        cy = y1 - chip_h if y1 - chip_h >= 0 else min(y1 + 1, h - chip_h)       # above the box, else inside it
-        cv2.rectangle(out, (cx, cy), (cx + tw + 6, cy + chip_h), (0, 0, 0), -1)
+        cx, cy, cw, ch = label_chip_rect(text, x1, y1, w, h)
+        cv2.rectangle(out, (cx, cy), (cx + cw - 1, cy + ch - 1), (0, 0, 0), -1)
+        (_, th), _ = cv2.getTextSize(text, LABEL_FONT, LABEL_SCALE, 1)
         cv2.putText(out, text, (cx + 3, cy + th + 2), LABEL_FONT, LABEL_SCALE, colour, 1, cv2.LINE_AA)
     return out
 

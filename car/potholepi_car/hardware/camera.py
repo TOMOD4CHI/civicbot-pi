@@ -76,27 +76,33 @@ class BaseCamera:
         if source is None:
             return jpg
         try:
+            overlay = self._overlay_module()
+        except Exception:
+            return jpg                                        # already logged once; overlay_source is now None
+        try:
             boxes = tuple(source())
             if not boxes:
                 return jpg
             with self._view_lock:
                 if self._view is not None and self._view[0] is jpg and self._view[1] == boxes:
                     return self._view[2]
-                drawn = self._overlay_module().apply_to_jpeg(jpg, list(boxes))
+                drawn = overlay.apply_to_jpeg(jpg, list(boxes))
                 self._view = (jpg, boxes, drawn)
                 return drawn
         except Exception:
-            try:
-                self._overlay_module().log_failure("overlay failed; showing the plain frame")
-            except Exception:
-                log.error("overlay unavailable; showing the plain frame", exc_info=True)
+            overlay.log_failure("overlay failed; showing the plain frame")     # at most once in a while
             return jpg
 
     def _overlay_module(self):
         if self._overlay_mod is None:
-            from ..services.detection import _vision_path
-            _vision_path()
-            import robot.overlay as overlay
+            try:
+                from ..services.detection import _vision_path
+                _vision_path()
+                import robot.overlay as overlay
+            except Exception:
+                self.overlay_source = None                    # cannot draw at all: switch off, say so once
+                log.exception("overlay unavailable; turned off, the stream shows plain frames")
+                raise
             self._overlay_mod = overlay
         return self._overlay_mod
 
