@@ -33,7 +33,12 @@ class RecordIn(BaseModel):
 def vision_status(request: Request):
     rt = request.app.state.rt
     rec = getattr(rt, "recorder", None)
+    now = time.monotonic()
+    boxes = [{"tier": b.tier, "conf": round(b.conf, 3), "box": [round(v, 1) for v in b.box],
+              "distance_cm": None if b.distance_m is None else round(b.distance_m * 100, 1),
+              "range": b.range, "age_s": round(now - b.t, 2)} for b in rt.detection.current_boxes(now)]
     return {"active": rt.detection.active, **rt.detection.last, "reports": rt.detection.reports,
+            "overlay": rt.detection.overlay is not None, "boxes": boxes,
             "speed_control": rt.settings.VISION_SPEED_CONTROL, "drive_limit": rt.drive.status()["limit"],
             "recording": None if rec is None else {"dir": str(rec["rec"].dir), "frames": rec["rec"].count}}
 

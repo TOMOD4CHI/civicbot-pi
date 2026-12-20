@@ -77,6 +77,8 @@ def build_runtime(s: Settings) -> Runtime:
     telemetry = TelemetryService(s, gps, drive, phone)
     detector = create_detector(s)
     detection = DetectionWorker(s, detector, camera, reporter, drive)
+    if detection.overlay is not None:       # draw the detector's boxes on the live stream and snapshots
+        camera.overlay_source = detection.current_boxes
     return Runtime(s, drive, gps, phone, camera, reporter, telemetry, detector, detection)
 
 

@@ -51,6 +51,11 @@ class BaseCamera:
         self.s = settings
         self.buffer = FrameBuffer()
         self.error: str | None = None
+        # Optional: a callable returning the detector's fresh boxes. Only the live stream and the
+        # snapshot view use it; get_jpeg() (report photos) and get_frame() (detector, recorder) stay clean.
+        self.overlay_source = None
+        self._view_lock = threading.Lock()
+        self._view: tuple | None = None        # (source jpeg, boxes, drawn jpeg): one drawing per frame
 
     def start(self) -> None: ...
     def stop(self) -> None: ...
@@ -59,19 +64,44 @@ class BaseCamera:
     def ok(self) -> bool:
         return self.buffer.frame is not None and time.monotonic() - self.buffer.updated < 3
 
-    def get_jpeg(self) -> bytes | None:
-        return self.buffer.frame
+    def get_jpeg(self, overlay: bool = False) -> bytes | None:
+        """Latest JPEG. ``overlay=True`` draws the detector's boxes on it (live view only)."""
+        jpg = self.buffer.frame
+        return self._with_overlay(jpg) if overlay and jpg is not None else jpg
+
+    def _with_overlay(self, jpg: bytes) -> bytes:
+        """The frame with boxes drawn, or the very same bytes when there is nothing to draw or anything fails."""
+        source = self.overlay_source
+        if source is None:
+            return jpg
+        try:
+            boxes = tuple(source())
+            if not boxes:
+                return jpg
+            with self._view_lock:
+                if self._view is not None and self._view[0] is jpg and self._view[1] == boxes:
+                    return self._view[2]
+                from ..services.detection import _vision_path
+                _vision_path()
+                import robot.overlay as overlay
+                drawn = overlay.apply_to_jpeg(jpg, list(boxes))
+                self._view = (jpg, boxes, drawn)
+                return drawn
+        except Exception:
+            log.exception("overlay failed; showing the plain frame")
+            return jpg
 
     def get_frame(self):
         return None
 
     def stream(self):
-        """Yields multipart MJPEG chunks forever (one per new frame)."""
+        """Yields multipart MJPEG chunks forever (one per new frame), with the overlay when enabled."""
         count = -1
         while True:
             frame, count = self.buffer.wait_next(count)
             if frame is None:
                 continue
+            frame = self._with_overlay(frame)
             yield (b"--frame\r\nContent-Type: image/jpeg\r\n"
                    b"Content-Length: " + str(len(frame)).encode() + b"\r\n\r\n"
                    + frame + b"\r\n")

@@ -18,7 +18,7 @@ def stream(request: Request):
 
 @router.get("/snapshot.jpg")
 def snapshot(request: Request):
-    jpg = request.app.state.rt.camera.get_jpeg()
+    jpg = request.app.state.rt.camera.get_jpeg(overlay=True)
     if jpg is None:
         raise HTTPException(503, "no camera frame available")
     return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
