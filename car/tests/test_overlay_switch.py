@@ -75,4 +75,5 @@ def test_a_bad_body_is_rejected(client, body):
 def test_the_vision_endpoint_agrees_with_the_switch(client):
     make_available(client)
     client.post("/api/vision/overlay", json={"enabled": False})
-    assert client.get("/api/vision").json()["overlay"] is False
+    body = client.get("/api/vision").json()
+    assert body["overlay"] is True and body["overlay_enabled"] is False        # "has an overlay" is unchanged

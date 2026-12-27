@@ -1,7 +1,8 @@
 """
 Vision endpoints: detector state, and session recording while driving (source D).
 
-    GET  /api/vision                -> detector state, last decision, FPS, recording state,
+    GET  /api/vision                -> detector state, last decision, FPS, recording state, overlay (the car has one)
+                                       and overlay_enabled (it is drawn now),
                                        overlay on/off and the boxes currently drawn on the stream
     POST /api/vision/overlay        {"enabled": true|false}   draw (or stop drawing) the boxes on the live stream;
                                        409 when the car has no overlay (no detector, or OVERLAY off in its config)
@@ -57,7 +58,8 @@ def vision_status(request: Request):
     now = time.monotonic()
     boxes = [b.to_dict(now) for b in rt.detection.current_boxes(now)]
     return {"active": rt.detection.active, **rt.detection.last, "reports": rt.detection.reports,
-            "overlay": overlay_state(rt)["enabled"], "boxes": boxes,
+            "overlay": rt.detection.overlay is not None, "overlay_enabled": overlay_state(rt)["enabled"],
+            "boxes": boxes,
             "speed_control": rt.settings.VISION_SPEED_CONTROL, "drive_limit": rt.drive.status()["limit"],
             "recording": None if rec is None else {"dir": str(rec["rec"].dir), "frames": rec["rec"].count}}
 
