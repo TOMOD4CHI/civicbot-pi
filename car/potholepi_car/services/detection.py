@@ -107,6 +107,11 @@ class DetectionWorker:
         self.last = {"state": "off", "action": None, "reason": getattr(detector, "reason", ""), "fps": 0.0}
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="detector", daemon=True)
+        # fail-safe: the detector loop stamps this every iteration; the supervisor holds the car stopped
+        # when the stamp goes stale (the model call or the camera hung) so the car never drives blind
+        self._heartbeat = time.monotonic()
+        self._supervisor = threading.Thread(target=self._supervise, name="vision-supervisor", daemon=True)
+        self._last_error_log = float("-inf")
 
     @property
     def active(self) -> bool:
@@ -114,7 +119,9 @@ class DetectionWorker:
 
     def start(self) -> None:
         if self.active:
+            self._heartbeat = time.monotonic()
             self._thread.start()
+            self._supervisor.start()
 
     def stop(self) -> None:
         self._stop.set()
@@ -155,14 +162,37 @@ class DetectionWorker:
                 log.warning("automatic report failed: %s", e)
         return dec
 
+    def _fail_safe(self, reason: str) -> None:
+        """Vision cannot be trusted right now: say so, and (only with speed control on) hold the car stopped."""
+        self.last.update(state="error", action="stop", reason=reason)
+        if self.drive is not None and self.s.VISION_SPEED_CONTROL:
+            self.drive.set_limit(0.0, reason)
+
+    def _supervise(self) -> None:
+        timeout = self.detector.policy.frame_timeout_s
+        while not self._stop.wait(0.1):
+            if time.monotonic() - self._heartbeat > timeout:
+                self._fail_safe(f"vision stalled: detector not responding for {timeout:.1f} s")
+
     def _run(self) -> None:
         n, t_fps = 0, time.monotonic()
         while not self._stop.is_set():
+            self._heartbeat = time.monotonic()
             try:
                 frame = self.camera.get_frame()
             except Exception:
                 frame = None
-            self.step(frame, time.monotonic())
+            try:
+                self.step(frame, time.monotonic())
+            except Exception as e:      # a model or pipeline error must not end the loop with the car cruising blind
+                now = time.monotonic()
+                if now - self._last_error_log >= 10.0:
+                    self._last_error_log = now
+                    log.exception("detector error; holding the car stopped until vision works again")
+                self._fail_safe(f"vision error: {type(e).__name__}: {e}")
+                self._stop.wait(0.1)
+                continue
+            self._heartbeat = time.monotonic()
             n += 1
             if frame is None:
                 self._stop.wait(0.1)
