@@ -270,3 +270,32 @@ def test_rejecting_confirmed_or_fixed_detections_removes_them_everywhere(client)
     assert st["totals"]["total"] == 0 and st["by_status"] == {} and st["totals"]["confirmed"] == 0 and st["totals"]["fixed"] == 0
     assert client.get("/api/hotspots?include_fixed=true").json() == []
     assert client.get("/api/detections").json() == []
+
+
+# ------------------------------------------------------------------ export (labelled data)
+def test_export_has_only_reviewed_model_rows_with_labels(client):
+    keep = post(client, {**model_det(), "confidence": 0.9, "bbox": [1, 2, 3, 4]})
+    bad = post(client, model_det())
+    pending = post(client, model_det())
+    fixed = post(client, model_det())
+    manual = post(client, det(trigger="manual"))
+    client.patch(f"/api/detections/{keep}", json={"status": "confirmed"})
+    client.patch(f"/api/detections/{bad}", json={"status": "rejected"})
+    client.patch(f"/api/detections/{fixed}", json={"status": "fixed"})
+    rows = client.get("/api/review/export").json()
+    assert [(r["id"], r["label"]) for r in rows] == [(keep, "pothole"), (bad, "not_pothole")]
+    assert rows[0]["bbox"] == [1, 2, 3, 4] and rows[0]["confidence"] == 0.9
+    assert {r["id"] for r in rows}.isdisjoint({pending, fixed, manual})
+    assert set(rows[0]) == {"id", "label", "bbox", "confidence", "image_url", "reviewed_at"}
+
+
+def test_export_image_url_and_empty(client):
+    assert client.get("/api/review/export").json() == []
+    i = post(client, {**model_det(), "image_b64": __import__("base64").b64encode(JPEG).decode()})
+    client.patch(f"/api/detections/{i}", json={"status": "rejected"})
+    assert client.get("/api/review/export").json()[0]["image_url"] == f"/images/{i}.jpg"
+
+
+@pytest.mark.parametrize("q", ["limit=0", "limit=50001"])
+def test_export_limit_bounds(client, q):
+    assert client.get(f"/api/review/export?{q}").status_code == 422

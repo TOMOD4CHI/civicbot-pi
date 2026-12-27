@@ -91,6 +91,13 @@ class DetectionRepository:
                              "ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?", (limit, offset)).fetchall()
         return [row_to_dict(r) for r in rows]
 
+    def reviewed_model_rows(self, limit: int = 5000) -> list[dict]:
+        """Model detections an admin decided on (confirmed or rejected), oldest decision first."""
+        with self.db.connect() as c:
+            rows = c.execute("SELECT * FROM detections WHERE trigger = 'model' AND status IN ('confirmed', 'rejected') "
+                             "ORDER BY reviewed_at ASC, id ASC LIMIT ?", (limit,)).fetchall()
+        return [row_to_dict(r) for r in rows]
+
     def count_pending(self) -> int:
         with self.db.connect() as c:
             return c.execute(f"SELECT COUNT(*) FROM detections WHERE {self.PENDING}").fetchone()[0]

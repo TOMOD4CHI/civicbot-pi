@@ -102,6 +102,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .pin.new { background: var(--critical); }
 .pin.confirmed { background: var(--warning); }
 .pin.fixed { background: var(--ok); }
+.pin.rejected { background: var(--muted); opacity: .6; }
 #map.zoomed-in .zone-halo { display: none; }
 /* live car marker (not a pothole) */
 .car-icon {

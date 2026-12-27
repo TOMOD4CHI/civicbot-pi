@@ -25,7 +25,7 @@ document.querySelectorAll("#period button").forEach((b) =>
     state.firstFit = true;
     refresh();
   }));
-["f-car", "f-phone", "f-fixed"].forEach((id) => $(id).addEventListener("change", refresh));
+["f-car", "f-phone", "f-fixed", "f-rejected"].forEach((id) => $(id).addEventListener("change", refresh));
 $("l-zones").addEventListener("change", () => toggleLayer(zonesLayer, $("l-zones").checked));
 $("l-car").addEventListener("change", () => toggleLayer(carLayer, $("l-car").checked));
 toggleLayer(carLayer, $("l-car").checked);
@@ -93,11 +93,12 @@ map.on("popupopen", (e) => {
 async function refresh() {
   const { q, none } = query();
   try {
-    const [dets, zones] = await Promise.all([
+    const [dets, zones, rejected] = await Promise.all([
       none ? [] : API.detections(q),
       none ? [] : API.hotspots(q),
+      none || !$("f-rejected").checked ? [] : API.detections({ ...q, status: "rejected" }),   // hidden by default
     ]);
-    const shown = $("f-fixed").checked ? dets : dets.filter((d) => d.status !== "fixed");
+    const shown = ($("f-fixed").checked ? dets : dets.filter((d) => d.status !== "fixed")).concat(rejected);
     drawDetections(shown);
     drawZones(zones);
     $("s-shown").textContent = fmt.num(shown.length);

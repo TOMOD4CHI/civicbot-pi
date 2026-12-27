@@ -156,6 +156,19 @@ const ok = (cond, name, extra = "") => { console.log(`${cond ? "PASS" : "FAIL"} 
       await page.click('.pop button[data-status="rejected"]');
       await page.waitForFunction(async () => (await fetch("/api/detections/9").then((r) => r.json())).status === "rejected", null, { timeout: 4000 });
       ok(!(await api("/api/detections")).map((d) => d.id).includes(9), "map popup reject: the pin leaves the default list");
+
+      // "Show rejected" brings the pin back on demand (default off)
+      await page.goto(BASE + "/");
+      await page.waitForFunction(() => typeof state !== "undefined" && state.markers.size > 0, null, { timeout: 8000 });
+      ok(await page.evaluate(() => !state.markers.has(9)), "map: rejected pin hidden by default");
+      await page.check("#f-rejected");
+      let back = true;
+      try { await page.waitForFunction(() => state.markers.has(9), null, { timeout: 4000 }); } catch { back = false; }
+      ok(back, "map: 'Show rejected' brings the rejected pin back");
+      await page.uncheck("#f-rejected");
+      let gone = true;
+      try { await page.waitForFunction(() => !state.markers.has(9), null, { timeout: 4000 }); } catch { gone = false; }
+      ok(gone, "map: unticking hides it again");
     }
   }
 

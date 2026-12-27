@@ -54,6 +54,16 @@ class DetectionOut(BaseModel):
     reviewed_at: float | None = None
 
 
+class LabelledDetection(BaseModel):
+    """One reviewed model detection, ready to use as a labelled training example."""
+    id: int
+    label: Literal["pothole", "not_pothole"]
+    bbox: list[float] | None
+    confidence: float | None
+    image_url: str | None
+    reviewed_at: float | None
+
+
 class ReviewQueue(BaseModel):
     total: int                     # all pending, not just this page
     items: list[DetectionOut]
