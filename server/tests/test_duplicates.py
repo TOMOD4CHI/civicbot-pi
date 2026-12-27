@@ -96,3 +96,81 @@ def test_grid_gives_the_same_groups_as_a_plain_scan(seed, lat0, spread):
     slow = suggest_groups(rows, 6, dismissed, use_grid=False)
     assert ids(fast) == ids(slow)
     assert fast, "the scenario should produce at least one suggestion"
+
+
+# ------------------------------------------------------------------ the grid also has to be fast on a straight road
+def road(n, step_m, lat0, bearing="ew"):
+    import math
+    out = []
+    for i in range(n):
+        d = i * step_m
+        out.append({"id": i + 1, "created_at": float(i), "accuracy_m": None,
+                    "lat": lat0 + (d / M_PER_DEG if bearing == "ns" else 0.0),
+                    "lon": 9.0 + (d / (M_PER_DEG * math.cos(math.radians(lat0))) if bearing == "ew" else 0.0)})
+    return out
+
+
+@pytest.mark.parametrize("bearing", ["ew", "ns"])
+def test_a_straight_road_does_not_degrade_to_a_full_scan(monkeypatch, bearing):
+    from potholepi_server.services import duplicates
+    calls = {"n": 0}
+    real = duplicates.distance_m
+
+    def counting(*a):
+        calls["n"] += 1
+        return real(*a)
+
+    monkeypatch.setattr(duplicates, "distance_m", counting)
+    rows = road(3000, 5.0, 37.27, bearing)          # 15 km of road, a report every 5 m
+    groups = suggest_groups(rows, 6, set())
+    assert groups, "neighbouring reports 5 m apart must be grouped"
+    assert calls["n"] < 60_000, f"{calls['n']} distance calculations: the grid is not narrowing the search"
+
+
+@pytest.mark.parametrize("lat0", [0.0, 37.27, -37.27, 80.0, 89.9, -89.99999, 90.0])
+@pytest.mark.parametrize("bearing", ["ew", "ns"])
+def test_grid_equals_scan_on_roads_at_any_latitude(lat0, bearing):
+    rows = road(400, 2.5, lat0, bearing)
+    assert ids(suggest_groups(rows, 6, set())) == ids(suggest_groups(rows, 6, set(), use_grid=False))
+
+
+def test_grid_equals_scan_across_the_antimeridian_and_the_poles():
+    import math
+    rng = random.Random(7)
+    rows = []
+    for i in range(1, 301):
+        lat = rng.choice([0.0, 60.0, 89.99, -89.999, 89.99999])
+        lon = rng.choice([179.99995, -179.99995, 180.0, -180.0, 0.0, 179.9999, -179.9999])
+        rows.append({"id": i, "created_at": float(i), "accuracy_m": None,
+                     "lat": min(90.0, max(-90.0, lat + rng.uniform(-3, 3) / M_PER_DEG)),
+                     "lon": max(-180.0, min(180.0, lon + rng.uniform(-3, 3) / (M_PER_DEG * max(0.01, math.cos(math.radians(lat))))))})
+    assert ids(suggest_groups(rows, 6, set())) == ids(suggest_groups(rows, 6, set(), use_grid=False))
+
+
+@pytest.mark.parametrize("lat0", [0.0, -37.27, 37.27, 89.9])
+def test_pairs_just_inside_the_radius_are_found_wherever_they_sit_in_the_grid(lat0):
+    import math
+    rng = random.Random(int(lat0 * 100))
+    rows, k = [], 0
+    for _ in range(300):                              # many 5.99 m pairs at random places, in every direction
+        la, lo = lat0 + rng.uniform(-0.002, 0.002), rng.uniform(-180, 180)
+        a = rng.uniform(0, 2 * math.pi)
+        dn, de = 5.99 * math.cos(a), 5.99 * math.sin(a)
+        k += 2
+        rows += [{"id": k - 1, "created_at": float(k - 1), "accuracy_m": None, "lat": la, "lon": lo},
+                 {"id": k, "created_at": float(k), "accuracy_m": None, "lat": la + dn / M_PER_DEG,
+                  "lon": lo + de / (M_PER_DEG * math.cos(math.radians(la)))}]
+    assert ids(suggest_groups(rows, 6, set())) == ids(suggest_groups(rows, 6, set(), use_grid=False))
+    assert len(suggest_groups(rows, 6, set())) == 300
+
+
+def test_a_zero_or_negative_radius_suggests_nothing():
+    rows = [row(1), row(2)]
+    assert suggest_groups(rows, 0, set()) == [] and suggest_groups(rows, -5, set()) == []
+
+
+def test_a_chain_of_reports_does_not_grow_one_endless_group():
+    """Reports 0, 5 and 10 m apart: the 3rd is 7.5 m from the group's centre (2.5 m), beyond the 6 m radius."""
+    rows = [row(1, east_m=0), row(2, east_m=5), row(3, east_m=10)]
+    assert ids(suggest_groups(rows, 6, set())) == [[1, 2]]
+    assert ids(suggest_groups(rows, 6, set(), use_grid=False)) == [[1, 2]]

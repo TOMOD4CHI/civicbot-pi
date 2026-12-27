@@ -14,7 +14,11 @@ const ok = (cond, name, extra = "") => { console.log(`${cond ? "PASS" : "FAIL"} 
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  page.on("dialog", (d) => { errors.push("dialog: " + d.message()); d.dismiss(); });
+  let expectDialog = null, dialogText = null;                   // set by a step that WANTS a confirm(): "accept" | "dismiss"
+  page.on("dialog", (d) => {
+    if (expectDialog) { dialogText = d.message(); const m = expectDialog; expectDialog = null; return m === "accept" ? d.accept() : d.dismiss(); }
+    errors.push("dialog: " + d.message()); d.dismiss();
+  });
   const shot = (name) => OUT && page.screenshot({ path: `${OUT}/${name}.png` });
 
   const shown = (id) => page.evaluate((id) => getComputedStyle(document.getElementById(id)).display !== "none", id);
@@ -199,12 +203,27 @@ const ok = (cond, name, extra = "") => { console.log(`${cond ? "PASS" : "FAIL"} 
   await page.click(".dupgroup .merge");
   await visible("dups-error");
   ok((await cards()) === 2 && (await api("/api/detections/10")).reports === 1, "failed merge: error shown, card kept, nothing merged");
+  ok(/may or may not/.test(await page.textContent("#dups-error")), "a lost answer is reported as 'may or may not have saved', not 'nothing changed'");
   await page.unroute("**/api/detections/merge");
+
+  // a slow poll answer (taken before the merge) must not repaint the card after the merge
+  let slow = true;
+  await page.route("**/api/review/duplicates?*", async (route) => {
+    if (!slow) return route.continue();
+    slow = false;
+    const real = await route.fetch();                           // the answer as of NOW: both groups
+    await new Promise((r) => setTimeout(r, 1800));
+    await route.fulfill({ response: real });
+  });
+  await page.evaluate(() => { window.__poll = loadDups(); });
 
   await page.click(".dupgroup .merge");
   await page.waitForFunction(() => document.querySelectorAll(".dupgroup").length === 1, null, { timeout: 4000 });
   const merged = await api("/api/detections/10");
   ok(merged.reports === 2 && (await api("/api/detections/11")).duplicate_of === 10 && !(await api("/api/detections")).map((d) => d.id).includes(11), "Merge: group of 2, merged report hidden");
+  await page.evaluate(() => window.__poll);                     // the stale answer has arrived by now
+  await page.unroute("**/api/review/duplicates?*");
+  ok((await cards()) === 1, "a stale poll answer does not bring the merged card back");
 
   await page.click(".dupgroup .dismiss");
   await page.waitForFunction(() => document.querySelectorAll(".dupgroup").length === 0 && getComputedStyle(document.getElementById("dups")).display === "none", null, { timeout: 4000 });
@@ -229,6 +248,12 @@ const ok = (cond, name, extra = "") => { console.log(`${cond ? "PASS" : "FAIL"} 
   } else {
     const txt = await page.evaluate(() => document.querySelector(".pop").textContent);
     ok(txt.includes("Reported 2 times"), "map popup of a merged pothole says 'Reported 2 times'");
+    ok(/^Split into 2 reports$/.test(await page.textContent(".pop button[data-unmerge]")), "the Split button says how many reports it splits");
+    expectDialog = "dismiss";
+    await page.click(".pop button[data-unmerge]");
+    await page.waitForTimeout(400);
+    ok(dialogText && /2 reports/.test(dialogText) && (await api("/api/detections/10")).reports === 2, "Split asks first; cancelling changes nothing", dialogText);
+    expectDialog = "accept";
     await page.click(".pop button[data-unmerge]");
     ok(await poll(async () => (await api("/api/detections/11")).duplicate_of === null), "Split: the report is detached on the server");
     const after = await api("/api/detections/10"), sug = await api("/api/review/duplicates");

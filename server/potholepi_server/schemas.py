@@ -1,7 +1,7 @@
 """API data models."""
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -67,8 +67,11 @@ class LabelledDetection(BaseModel):
     reviewed_at: float | None
 
 
+_Id = Annotated[int, Field(ge=1, le=2 ** 63 - 1)]       # a SQLite rowid
+
+
 class MergeIn(BaseModel):
-    ids: list[int]
+    ids: list[_Id] = Field(max_length=50)                # suggestions hold at most 10; 50 is generous, and dismissals grow as n^2
 
 
 class DuplicateGroup(BaseModel):

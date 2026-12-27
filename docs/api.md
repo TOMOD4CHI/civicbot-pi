@@ -55,7 +55,20 @@ All fields are optional. The car's GPS is used if it has a fix less than 5 s old
 - `GET /api/detections`: list detections, newest first. Optional filters: `since`, `until` (unix seconds), `source`, `status`, `limit`.
 - `GET /api/detections/{id}`: one detection.
 - `PATCH /api/detections/{id}`: change the status. Body: `{"status": "new" | "confirmed" | "fixed"}`.
-- `DELETE /api/detections/{id}`: delete a detection.
+- `DELETE /api/detections/{id}`: delete a detection. Reports merged into it become separate again.
+
+A detection has these review and duplicate fields: `reviewed_at` (when an admin decided; null while undecided), `duplicate_of` (the id of the report it was merged into, else null), `reports` (size of the group it is the primary of; 1 = alone) and `last_seen_at` (newest report in its group). Status `rejected` means "not a pothole". Rejected and merged reports are left out of every default list, count, zone and total; pass `status=rejected` to list rejected ones.
+
+### Review queue
+- `GET /api/review/queue?limit=&offset=`: model detections nobody has decided on yet (`{total, items}`), oldest first. Confirm or reject one with `PATCH /api/detections/{id}`.
+- `GET /api/review/export`: reviewed model detections as labelled examples (`label` is `pothole` or `not_pothole`, plus `bbox`, `confidence`, `image_url`), for fine-tuning the model.
+
+### Duplicate reports
+Several reports of the same pothole (cars drive past it more than once) are suggested as groups and merged by an admin. Merging never deletes anything: the oldest report becomes the primary and the others point at it with `duplicate_of`.
+- `GET /api/review/duplicates?limit=20&offset=0`: suggested groups, oldest first: `{total, groups: [{ids, lat, lon, spread_m, items}]}`. Reports within `POTHOLEPI_DUPLICATE_RADIUS_M` (default 6 m) of a group's centre are grouped; at most 10 per group; reports with a position accuracy worse than 15 m, and rejected, fixed or already merged reports, are never suggested.
+- `POST /api/detections/merge`, body `{"ids": [..]}` (2 to 50 ids): merge into one pothole; answers with the primary. `422` fewer than two distinct ids or an invalid id, `404` unknown id, `409` a rejected or fixed report is involved.
+- `POST /api/detections/{id}/unmerge`: a merged report leaves its group; a primary dissolves its whole group. The split reports are not suggested to each other again. `404` unknown id.
+- `POST /api/review/duplicates/dismiss`, body `{"ids": [..]}`: "these are different potholes"; the group is not suggested again. `204`.
 
 ### Zones, statistics and live position
 - `GET /api/hotspots?since=&until=&source=&include_fixed=false`: ranked zones. Each has:

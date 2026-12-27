@@ -1,6 +1,6 @@
 // Possible duplicates on the review page: groups of reports that are probably the same pothole.
 // Loaded after review.js (uses its $, boxStyle, state, load). Server text is written with textContent only.
-const dups = { groups: [], total: 0, busy: false };
+const dups = { groups: [], total: 0, busy: false, seq: 0 };
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -41,11 +41,12 @@ function dupItem(item) {
 
 function dupGroup(g) {
   const card = el("div", "dupgroup");
-  card.append(el("div", "duphead", `${g.items.length} reports within ${g.spread_m} m of each other`));
+  card.append(el("div", "duphead", `${g.items.length} reports, all within ${g.spread_m} m of one spot`));
   const row = el("div", "dupitems");
   g.items.forEach((i) => row.append(dupItem(i)));
   const actions = el("div", "dupactions");
-  const merge = el("button", "btn primary merge", `Merge ${g.items.length} reports`);
+  const total = g.items.reduce((n, i) => n + (i.reports || 1), 0);      // an item may already be a merged group
+  const merge = el("button", "btn primary merge", total > g.items.length ? `Merge into one pothole (${total} reports)` : `Merge ${g.items.length} reports`);
   const dismiss = el("button", "btn dismiss", "Different potholes");
   merge.type = dismiss.type = "button";
   merge.addEventListener("click", () => dupAct(() => API.merge(g.ids)));
@@ -69,7 +70,9 @@ function renderDups() {
 }
 
 async function loadDups() {
+  const seq = ++dups.seq;
   const r = await API.duplicates({ limit: 20 });
+  if (seq !== dups.seq) return;                 // a newer request was started meanwhile: its answer wins, not this one
   dups.groups = r.groups;
   dups.total = r.total;
   renderDups();
@@ -87,7 +90,12 @@ async function dupAct(action) {
     try {
       await action();
     } catch (e) {
-      showDupError(`Could not save (${e.message}). Nothing was changed; try again.`);
+      // 4xx: the server refused, nothing changed (a report may have been rejected or deleted since this list was drawn).
+      // No status = timeout or network error: the server may have saved it before the answer was lost.
+      const refused = e.status >= 400 && e.status < 500;
+      showDupError(refused ? `Could not save (${e.message}). Nothing was changed; the list was refreshed.`
+                           : `No answer from the server (${e.message}). It may or may not have saved; the list was refreshed.`);
+      try { await loadDups(); } catch (e2) { /* the message above already says the state is unclear */ }
       return;
     }
     showDupError("");
@@ -96,7 +104,8 @@ async function dupAct(action) {
     } catch (e) {                                              // the action IS saved; only the refresh failed
       showDupError(`Saved. Could not refresh the list (${e.message}).`);
     }
-    if (!state.busy) load().catch(() => {});                   // merged reports leave the review queue
+    for (let i = 0; i < 50 && state.busy; i++) await new Promise((r) => setTimeout(r, 100));   // let a running decision finish
+    load().catch(() => {});                                    // merged reports leave the review queue
   } finally {
     dups.busy = false;
     setDupButtons(false);

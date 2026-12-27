@@ -545,3 +545,34 @@ def test_merge_waits_for_a_concurrent_writer_and_then_sees_its_changes(tmp_path)
     other.close()
     assert isinstance(result.get("error"), MergeConflict), result       # it saw the committed rejection
     assert repo.get(b)["duplicate_of"] is None
+
+
+# ------------------------------------------------------------------ request validation and settings
+def test_merge_and_dismiss_reject_bad_id_lists(client):
+    a = client.post("/api/detections", json=det()).json()["id"]
+    for path in ("/api/detections/merge", "/api/review/duplicates/dismiss"):
+        for ids in ([a, 10 ** 30], [0, a], [-1, a], list(range(1, 52)), "x", [a, 1.5]):
+            r = client.post(path, json={"ids": ids})
+            assert r.status_code == 422, (path, ids, r.status_code)
+
+
+def test_a_nonsense_radius_setting_does_not_break_the_suggestions(tmp_path):
+    from fastapi.testclient import TestClient
+    from potholepi_server.config import Settings
+    from potholepi_server.main import create_app
+    for radius in (0.0, -3.0):
+        s = Settings(DATA_DIR=str(tmp_path / str(radius)), GEOCODE_ENABLED=False, DUPLICATE_RADIUS_M=radius)
+        with TestClient(create_app(s)) as c:
+            c.post("/api/detections", json=det())
+            r = c.get("/api/review/duplicates")
+            assert r.status_code == 200 and r.json() == {"total": 0, "groups": []}
+
+
+def test_a_fixed_primary_blocks_merging_more_reports_into_its_group(db, repo):
+    a, b, c = (repo.insert(det(), created_at=float(i)) for i in (1, 2, 3))
+    repo.merge([a, b])
+    repo.set_status(a, "fixed")
+    before = snapshot(db)
+    with pytest.raises(MergeConflict):
+        repo.merge([b, c])                                  # b resolves to its fixed primary a
+    assert snapshot(db) == before

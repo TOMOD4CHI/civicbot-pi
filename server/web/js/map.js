@@ -65,7 +65,7 @@ function popupHtml(d) {
   const actions = ["new", "confirmed", "fixed", "rejected"]
     .filter((s) => s !== d.status)
     .map((s) => `<button class="btn${s === "fixed" ? " primary" : s === "rejected" ? " danger" : ""}" data-id="${d.id}" data-status="${s}">${s === "rejected" ? "Not a pothole" : `Mark ${s}`}</button>`)
-    .join("") + (d.reports > 1 ? `<button class="btn" data-id="${d.id}" data-unmerge="1">Split group</button>` : "");
+    .join("") + (d.reports > 1 ? `<button class="btn" data-id="${d.id}" data-unmerge="${d.reports}" title="Undo the merge: every report becomes its own pothole again">Split into ${d.reports} reports</button>` : "");
   return `<div class="pop">
     <h4>Pothole #${d.id}</h4>
     ${d.image_url ? `<a href="${d.image_url}" target="_blank" rel="noopener"><img src="${d.image_url}" alt="pothole #${d.id}"></a>` : ""}
@@ -77,6 +77,8 @@ function popupHtml(d) {
 map.on("popupopen", (e) => {
   e.popup.getElement().querySelectorAll("button[data-unmerge]").forEach((b) =>
     b.addEventListener("click", async () => {
+      // one click undoes the whole group and the same suggestion will not come back, so ask first
+      if (!confirm(`Split these ${b.dataset.unmerge} reports into separate potholes?\nThey will not be suggested as duplicates again.`)) return;
       b.disabled = true;
       try {
         await API.unmerge(b.dataset.id);
