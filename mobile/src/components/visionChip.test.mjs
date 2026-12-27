@@ -15,15 +15,15 @@ test("detector off", () => {
 });
 
 test("clear road", () => {
-  assert.deepEqual(visionChip(det()), { label: "Vision OK", tone: "ok" });
+  assert.deepEqual(visionChip(det()), { label: "Vision OK · 7.5 fps", tone: "ok" });
 });
 
 test("possible pothole (candidate)", () => {
-  assert.deepEqual(visionChip(det({ state: "candidate", action: "slow" })), { label: "Possible pothole", tone: "warn" });
+  assert.deepEqual(visionChip(det({ state: "candidate", action: "slow" })), { label: "Possible pothole · 7.5 fps", tone: "warn" });
 });
 
 test("pothole confirmed", () => {
-  assert.deepEqual(visionChip(det({ state: "confirmed", action: "stop" })), { label: "Pothole confirmed", tone: "danger" });
+  assert.deepEqual(visionChip(det({ state: "confirmed", action: "stop" })), { label: "Pothole confirmed · 7.5 fps", tone: "danger" });
 });
 
 test("detector error", () => {
@@ -42,4 +42,16 @@ test("active detector that has not produced a state yet is starting, not OK", ()
 
 test("an unknown state never looks healthy", () => {
   assert.deepEqual(visionChip(det({ state: "weird" })), { label: "Vision starting", tone: "muted" });
+});
+
+test("the FPS is shown with one decimal, and left out when unknown or zero", () => {
+  assert.equal(visionChip(det({ fps: 7.94 })).label, "Vision OK · 7.9 fps");
+  assert.equal(visionChip(det({ fps: undefined })).label, "Vision OK");
+  assert.equal(visionChip(det({ fps: 0 })).label, "Vision OK");
+  assert.equal(visionChip(det({ fps: NaN })).label, "Vision OK");
+});
+
+test("the FPS is not shown for a detector that is off, stalled or in error", () => {
+  assert.equal(visionChip(det({ active: false, state: "off" })).label, "Vision off");
+  assert.equal(visionChip(det({ state: "error", reason: "vision error: x" })).label, "Vision error");
 });
