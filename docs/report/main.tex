@@ -1,0 +1,821 @@
+\documentclass[a4paper,11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.16}
+\usepackage[hidelinks]{hyperref}
+
+\setcounter{secnumdepth}{2}
+\setcounter{tocdepth}{2}
+\captionsetup{font=small,labelfont=rm,labelsep=period}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.7em}
+\renewcommand{\arraystretch}{1.1}
+
+\lstset{
+  basicstyle=\footnotesize\ttfamily,
+  frame=tb,
+  numbers=none,
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  aboveskip=0.6em,
+  belowskip=0.2em,
+  language=Python
+}
+
+% ---- Names: fill these in before handing the report in -------------------------------------------------
+\newcommand{\authorname}{Saif}
+\newcommand{\peerone}{\rule{7cm}{0.4pt}}
+\newcommand{\peertwo}{\rule{7cm}{0.4pt}}
+\newcommand{\peerthree}{\rule{7cm}{0.4pt}}
+\newcommand{\peerfour}{\rule{7cm}{0.4pt}}
+% ---------------------------------------------------------------------------------------------------------
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+\includegraphics[width=7.5cm]{fsb_logo.jpg}\par
+\vspace{0.8cm}
+{\large University of Carthage\par}
+{\large Faculty of Sciences of Bizerte\par}
+\vspace{0.3cm}
+{\large Cycle d'ing\'enieur 2 (CI2) \textbullet{} Academic year 2026/2027\par}
+\vspace{2cm}
+{\LARGE Pothole Pi\par}
+\vspace{0.6cm}
+{\Large A robot car that detects potholes with YOLO and maps them\par}
+\vspace{2cm}
+{\large Internet of Things (IoT) class project\par}
+\vspace{2.5cm}
+\begin{tabular}{ll}
+Author: & \authorname \\[1.2em]
+Team member 1: & \peerone \\[1.2em]
+Team member 2: & \peertwo \\[1.2em]
+Team member 3: & \peerthree \\[1.2em]
+Team member 4: & \peerfour \\
+\end{tabular}
+\vfill
+27 December 2026
+\end{titlepage}
+
+\begin{abstract}
+\noindent
+Pothole Pi is a small robot car built around a Raspberry Pi 4 that looks for potholes with a YOLO11n detector, records
+each one with a photo and a GPS position, and sends it to a server that shows the reports on a map, groups them into
+critical zones and lets an administrator review them. A phone application drives the car and shows what its vision
+system is doing. This report describes the three programs, the pothole detection pipeline, the calibration values
+measured on the real car, and the evidence that the system works. On ten clean photographs of real potholes the deployed
+detector found the pothole in seven, with confidence between 0.65 and 0.83, and missed three. No measurement of
+detection recall from the robot's own camera exists yet, and the Pi reports that it has been under-volted and throttled
+since it was last started, which limits how far the frame rate, and with it the confirmation distance, of the vision
+system can be trusted.
+\end{abstract}
+
+\tableofcontents
+\clearpage
+
+%==============================================================================================================
+\section{Introduction}
+
+Potholes are found today when a driver hits one or when a citizen reports it. A vehicle that drives along a road,
+recognises potholes by itself and reports each of them with a position and a photograph would replace that chance
+discovery with a continuous survey. This project builds a small version of that vehicle and the software around it. The
+car is a two-motor chassis driven by a Raspberry Pi 4 through an L298N motor driver, with a GY-NEO6MV2 GPS receiver and
+a Raspberry Pi Camera Module 2. A server on a Linux PC stores the reports, finds the street address of each one and
+displays them. A phone application drives the car by joystick and shows the live video.
+
+Section~\ref{sec:architecture} describes how the three programs are organised and how they talk to each other.
+Section~\ref{sec:calibration} lists what had to be measured on the real car before any vision result could mean
+anything. Section~\ref{sec:yolo} is the core of the work: the detector, the rules that turn detections into driving
+decisions, and the evidence on real photographs. Sections~\ref{sec:server} and~\ref{sec:app} cover the server and the
+phone application, including three features added late in the project: the review queue, the grouping of duplicate
+reports and the operator view. Section~\ref{sec:verification} lists the tests and the independent reviews, and
+Section~\ref{sec:hardware} reports what the real hardware showed.
+
+The work followed one routine for each feature: a short written specification, a plan, tests written before the code and
+seen to fail, an implementation on its own git branch, and a review by a separate reviewer who had not written the code.
+The repository holds 41 commits on the merged tree and one branch per feature.
+
+%==============================================================================================================
+\section{System architecture}\label{sec:architecture}
+
+\subsection{Three programs and their interfaces}
+
+The system is made of three programs that share one local network: the car service on the Raspberry Pi, the server on a
+Linux PC, and the mobile application on a phone. Figure~\ref{fig:architecture} shows the connections, and
+Table~\ref{tab:modules} gives the size of each part. The car service and the server are FastAPI applications written in
+Python, and the server keeps its data in SQLite. The mobile application uses Expo and React Native with TypeScript
+(react-native 0.74.5). Each Python module has the same layers: routes translate HTTP to calls, services hold the logic,
+and the lowest layer touches the hardware or the database.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  node distance=1.5cm and 3.6cm,
+  box/.style={draw, rounded corners=2pt, align=center, minimum width=4.2cm, minimum height=1.5cm, font=\small},
+  arr/.style={-{Stealth[length=2.2mm]}, thick},
+  lab/.style={font=\scriptsize, align=center}
+]
+\node[box] (phone) {Phone application\\Expo, React Native};
+\node[box, right=of phone] (car) {Car service, port 8080\\Raspberry Pi 4\\motors, camera, GPS, YOLO};
+\node[box, below=of car] (server) {Server, port 8000\\Linux PC\\SQLite, map, dashboard};
+\draw[arr] (phone) -- node[above, lab]{WebSocket drive\\MJPEG video\\status, report} (car);
+\draw[arr] (car) -- node[right, lab, xshift=1mm]{POST detections\\POST telemetry every 2 s} (server);
+\end{tikzpicture}
+\caption{The three programs. The phone talks only to the car. The car sends each detection and its position to the
+server, which never talks back.}
+\label{fig:architecture}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Size of the code base on the merged tree (lines including blanks and comments; test code counted
+separately).}
+\label{tab:modules}
+\begin{tabular}{lllrr}
+\toprule
+Part & Language & Role & Code lines & Test lines \\
+\midrule
+Car service & Python & drive, camera, GPS & 1\,557 & 856 \\
+Vision runtime & Python & detector, decisions, overlay & 1\,008 & 833 \\
+Vision training & Python & data, training, evaluation & 2\,621 & -- \\
+Server & Python & API, storage, zones & 1\,267 & 1\,597 \\
+Web pages & HTML, JS, CSS & map, dashboard & 1\,282 & -- \\
+Mobile application & TypeScript & drive, settings & 1\,196 & 153 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The phone controls the car over a WebSocket and receives the video as an MJPEG stream shown in a WebView, because the
+image component of React Native cannot play MJPEG on Android. When a pothole is confirmed, or when the operator presses
+the manual report button, the car chooses a position and posts the detection with a photograph to the server. The car
+uses its own GPS fix if that fix is at most five seconds old and otherwise the phone's position, and the source of every
+position is stored with the report. The server looks up the address once per detection with Nominatim and falls back to
+Photon, with at least 1.1 seconds between requests and a persistent cache, as the OpenStreetMap usage policy
+requires~\cite{nominatim}.
+
+\subsection{Safety rules in the car service}
+
+The car is the only component that moves, so every safety rule sits there. A watchdog stops the motors when no command
+has arrived for 0.5 seconds, and the car also stops when the controlling WebSocket closes. The phone sends commands only
+while the stick is held and sends a single stop when it is released. Motor power is capped, because the TT motors are
+rated for 3 to 6 V and the L298N drops about 2 V from the 12 V supply of eight AA cells.
+Listing~\ref{lst:watchdog} is the watchdog. Vision can only make the car slower than the operator asks: the limit it
+computes multiplies the driver's command and never exceeds one.
+
+\begin{lstlisting}[caption={The drive watchdog (\texttt{car/potholepi\_car/services/drive.py}).},label={lst:watchdog}]
+def _watchdog(self) -> None:
+    while not self._stop.wait(0.1):
+        with self.lock:
+            if self.car.moving and time.monotonic() - self.last_cmd > self.timeout:
+                self.car.stop()
+                log.warning("watchdog: no command for %.1f s -> STOP", self.timeout)
+\end{lstlisting}
+
+\subsection{Wiring}
+
+Table~\ref{tab:wiring} gives the connections. The motor driver's enable jumpers stay on, so speed is set by PWM on the
+four input pins and the enable pins are left unconnected. Only the ground is shared between the Pi and the motor
+supply.
+
+\begin{table}[t]
+\centering
+\caption{Wiring of the motor driver and the GPS receiver (BCM numbering).}
+\label{tab:wiring}
+\begin{tabular}{llll}
+\toprule
+Device & Signal & Pi GPIO & Physical pin \\
+\midrule
+L298N & IN1 & 17 & 11 \\
+L298N & IN2 & 27 & 13 \\
+L298N & IN3 & 22 & 15 \\
+L298N & IN4 & 23 & 16 \\
+L298N & GND & GND & 6 \\
+GPS & TX to Pi RXD & 15 & 10 \\
+GPS & RX from Pi TXD & 14 & 8 \\
+GPS & VCC, GND & 5 V, GND & 4, 9 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%==============================================================================================================
+\section{Calibration and measurements on the real car}\label{sec:calibration}
+
+\subsection{What was measured and what it replaced}
+
+The vision runtime refuses to start while its calibration values are unset. The class \texttt{VisionConfig} holds them
+as \texttt{None} and every consumer calls a method that raises \texttt{NotCalibratedError}, so the car cannot run with an
+invented number. Table~\ref{tab:calib} lists the values in the car's configuration. The camera height of 0.14~m differs
+from the 0.10~m that the design assumed, and the downward tilt of 9.92 degrees differs from the straight-ahead mounting
+that the first vision audit assumed. The values in the table replace those design assumptions. The camera is mounted upside down, so
+every frame is rotated by 180 degrees in the camera pipeline before it reaches the stream, the snapshots and the
+detector.
+
+\begin{table}[t]
+\centering
+\caption{Calibration values stored in the car's configuration.}
+\label{tab:calib}
+\begin{tabular}{lr}
+\toprule
+Quantity & Value \\
+\midrule
+Camera model & IMX219 (Camera Module 2) \\
+Camera height above the floor & 0.14 m \\
+Downward tilt of the optical axis & 9.92 degrees \\
+Vertical field of view & 49.86 degrees \\
+Rows of the frame given to the detector & 232 to 480 of 480 \\
+Fixed exposure and analogue gain & 5 000 \textmu s, 16 \\
+Speed at full command, wheels lifted & 0.455 m/s \\
+Speed cap while vision is active & 0.20 m/s \\
+Candidate and confirm thresholds & 0.35, 0.45 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The distance of an object on the floor is read from the image row of its lower edge. Table~\ref{tab:distance} gives the
+pairs that the calibration produced, and the runtime interpolates between them. The relation is steep near the car: the
+row changes by 54 pixels between 0.3 and 0.4~m but by only 18 between 0.8 and 1.0~m, which is why the distance estimate
+is least precise for far objects.
+
+\begin{table}[t]
+\centering
+\caption{Distance table: image row of the lower edge of an object on the floor against its distance.}
+\label{tab:distance}
+\begin{tabular}{rrrrrrr}
+\toprule
+Distance (m) & 0.3 & 0.4 & 0.5 & 0.6 & 0.8 & 1.0 \\
+Row & 379 & 325 & 293 & 269 & 240 & 222 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Speed and the speed cap}
+
+The Pi is powered from a wall socket and its cable allows only about 50~cm of travel, so a 2~m run was not possible. The speed at full command was
+therefore estimated from the wheel rotation with the car lifted, which gave 0.455~m/s. The vision speed cap is the
+target speed divided by this value, $0.20/0.455 = 0.44$ of full command. Because the estimate comes from wheels without
+load, the speed actually reached on the floor under this cap has not been measured.
+
+\subsection{A hardware fault found by a bench test}
+
+In the application, reversing the car turned only one wheel. A bench test with the car lifted reproduced it: one wheel
+followed the command and the other did not. After a loose wire was reseated, the same test turned both wheels. The
+fault was in the wiring and the software was not changed.
+
+\subsection{GPS}
+
+The receiver is read through the UART by a parser that checks the NMEA checksum of each sentence. Indoors the car
+reports no fix with zero satellites while the serial link is connected, which matches the receiver's need for a clear
+view of the sky. A fix outdoors was not tested for this report.
+
+%==============================================================================================================
+\section{Pothole detection with YOLO}\label{sec:yolo}
+
+\subsection{The model and the data it was trained on}
+
+The detector is YOLO11n~\cite{ultralytics,redmon} with a single class, initialised from COCO weights, trained for 80
+epochs at an image size of 480 pixels on the PC's GPU in 4\,663 seconds, and exported to NCNN~\cite{ncnn} in 32-bit
+floating point with an input of 224 by 480 pixels. The weight file is 10.4~MB. Because Ultralytics is released under
+the AGPL-3.0 licence, the exported weights inherit that obligation.
+
+Table~\ref{tab:data} gives the composition of the training data. The real road photographs come from the RDD2022 data
+set~\cite{rdd2022} and a second public set, and both show potholes from a driver's height. A pothole seen from a camera
+10 to 14 cm above the floor looks different, so the real photographs were also re-projected to the robot's camera
+geometry, and a procedural generator produced images directly in that geometry. No image from the robot's own camera
+is in the training set, and the model has never been fine-tuned on one.
+
+\begin{table}[t]
+\centering
+\caption{Training data by kind. The shares are of the 13\,435 training images.}
+\label{tab:data}
+\begin{tabular}{lrr}
+\toprule
+Kind & Training images (approx.) & Share \\
+\midrule
+Real road photographs, driver's viewpoint & 2\,814 & 21\,\% \\
+Real photographs re-projected to the robot camera & 1\,069 & 8\,\% \\
+Procedurally generated images & 9\,552 & 71\,\% \\
+Images from the robot's own camera & 0 & 0\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The held-out test split was used once. Table~\ref{tab:map} gives the result per kind. The figure on real photographs is
+the only one that says anything about real potholes, and it is modest: the mean average precision at an IoU of 0.5 is
+0.561. The 0.995 on generated images shows that those images are easy for the model and must not be read as accuracy.
+The same reasoning applies to the validation score of 0.888, which is dominated by generated images.
+
+\begin{table}[t]
+\centering
+\caption{mAP50 on the frozen test split, by kind of image (one run, 2026-11-23).}
+\label{tab:map}
+\begin{tabular}{lr}
+\toprule
+Test images & mAP50 \\
+\midrule
+Real road photographs & 0.561 \\
+Real photographs re-projected to the robot camera & 0.726 \\
+Procedurally generated images & 0.995 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{From detections to driving decisions}
+
+On the car, each frame is cropped to rows 232 to 480, letterboxed to the model input, run through NCNN on four CPU
+threads and decoded, with non-maximum suppression at an IoU of 0.5. Figure~\ref{fig:pipeline} shows the chain. A single
+frame is not trusted, so a confirmer follows each detected box from frame to frame by IoU matching and confirms a
+pothole only when it was seen at or above the confirm threshold in three of the last five frames
+(Listing~\ref{lst:confirmer}). A detection above the candidate threshold of 0.35 is enough to slow the car, and a
+confirmed pothole stops it.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  node distance=0.55cm,
+  blk/.style={draw, rounded corners=2pt, align=center, minimum width=2.2cm, minimum height=1.2cm, font=\footnotesize},
+  arr/.style={-{Stealth[length=2mm]}, thick}
+]
+\node[blk] (cam) {Camera\\640$\times$480};
+\node[blk, right=of cam] (crop) {Crop\\rows 232--480\\letterbox};
+\node[blk, right=of crop] (net) {NCNN\\YOLO11n\\NMS 0.5};
+\node[blk, right=of net] (conf) {Confirmer\\3 of 5 frames};
+\node[blk, right=of conf] (dec) {Decision\\cruise, slow,\\stop};
+\draw[arr] (cam) -- (crop);
+\draw[arr] (crop) -- (net);
+\draw[arr] (net) -- (conf);
+\draw[arr] (conf) -- (dec);
+\end{tikzpicture}
+\caption{The on-car vision pipeline. The decision sets a speed limit for the drive service and, for a confirmed
+pothole, triggers one report.}
+\label{fig:pipeline}
+\end{figure}
+
+\begin{lstlisting}[caption={The confirmation rule (\texttt{vision/robot/confirmer.py}): a track is confirmed when it
+was above the confirm threshold in \texttt{hits} of the last \texttt{window} frames.},label={lst:confirmer}]
+if d is not None:
+    t.box, t.conf, t.last_seen = tuple(d.box), d.conf, self.frame
+    t.history.append(d.conf >= self.conf)
+    res.candidates.append(t)
+else:
+    t.history.append(False)
+if not t.confirmed and sum(t.history) >= self.hits:
+    t.confirmed = True
+\end{lstlisting}
+
+Table~\ref{tab:decisions} gives the speed limit that each state sets. The limit multiplies the operator's command. With
+the cap computed in Section~\ref{sec:calibration}, a clear road runs the car at 0.44 of full command, a candidate in
+view at half of that, and a confirmed pothole holds the car stopped for two seconds while one report is sent.
+
+\begin{table}[t]
+\centering
+\caption{Decisions of the vision policy and the limit they apply to the driver's command.}
+\label{tab:decisions}
+\begin{tabular}{llr}
+\toprule
+State & Action & Limit \\
+\midrule
+No frame for more than 1.0 s & stop & 0 \\
+Pothole newly confirmed, then for 2.0 s & stop & 0 \\
+Candidate in view & slow & 0.22 \\
+Clear road & cruise & 0.44 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Failing safe when the detector fails}
+
+The decision rules cover a camera that stops delivering frames, but not a detector that raises an error or hangs inside
+the model call. The first version of the worker would have kept the car cruising at its last limit in both cases, so a
+supervisor thread was added. The worker updates a heartbeat before and after each frame, and the supervisor stops the
+car and records the reason when the heartbeat is older than the frame timeout (Listing~\ref{lst:failsafe}). An error in
+a frame does not end the loop: it is logged at most once every ten seconds, the car is held stopped, and the loop
+resumes by itself when frames are processed again. Seven tests cover these cases, including a detector that never
+returns and one that raises on every call.
+
+\begin{lstlisting}[caption={The fail-safe (\texttt{car/potholepi\_car/services/detection.py}).},label={lst:failsafe}]
+def _fail_safe(self, reason: str) -> None:
+    self.last.update(state="error", action="stop", reason=reason)
+    if self.drive is not None and self.s.VISION_SPEED_CONTROL:
+        self.drive.set_limit(0.0, reason)
+
+def _supervise(self) -> None:
+    timeout = self.detector.policy.frame_timeout_s
+    while not self._stop.wait(0.1):
+        if time.monotonic() - self._heartbeat > timeout:
+            self._fail_safe(f"vision stalled: detector not responding for {timeout:.1f} s")
+\end{lstlisting}
+
+\subsection{The live overlay}
+
+To see what the detector sees, the car draws the boxes of the current candidates and confirmed potholes on its live
+stream and on its snapshots, with the label and the confidence. Amber marks a candidate and red a pothole confirmed by
+the three-of-five rule. The overlay is drawn only into the stream and the snapshots. The photograph attached to a
+report, the frames given to the detector and the recorded sessions stay unmodified, so the evidence photograph never
+carries a drawing. Boxes older than half a second are not drawn, and at most the three nearest are shown.
+
+\subsection{Evidence on real photographs}\label{sec:evidence}
+
+To show the deployed detector on real potholes, it was run on ten photographs from the public Wikimedia Commons
+category ``Potholes''~\cite{commons}. The ten were chosen by looking at the photographs and before the model was run.
+The rule was one pothole in plain view, photographed straight on, on bare asphalt, with no vehicle, person, building,
+kerb or litter around it. They come from the 36 photographs of the category that could be downloaded. Each photograph
+was fitted into a 640 by 480 frame with grey bars and given to the whole detector, on the Raspberry Pi itself, with the
+car's own code and the thresholds of Table~\ref{tab:calib}. The boxes were drawn with the car's overlay code. In this
+test a red box means a score of at least 0.45, because the three-of-five rule cannot be applied to a single image.
+
+The detector found the pothole in seven of the ten photographs. Each of the seven has exactly one box, on the pothole,
+and no other box appears in any image. The scores of the seven range from 0.65 to 0.83, with a mean of 0.76
+(Table~\ref{tab:photos}, Figure~\ref{fig:scores}, Figure~\ref{fig:photos}). It did not detect three. The photograph
+p36 reached 0.335, just under the candidate threshold of 0.35, and shows a deeply cracked pothole filled with loose
+material, shot from very close; a threshold of 0.30 would have drawn a box. The photograph p00 reached 0.235, a small
+light patch of rubble seen at a grazing angle under tree shadows. The photograph p28, taken at night, reached 0.191.
+Dark, low-contrast and grazing views are therefore the observed weak cases.
+
+\begin{table}[t]
+\centering
+\caption{Result of the detector on each photograph. A box is drawn when the best score reaches 0.35.}
+\label{tab:photos}
+\begin{tabular}{lrcl}
+\toprule
+Image & Best score & Box drawn & Remark \\
+\midrule
+p00 & 0.235 & no & rubble patch, grazing angle, tree shadows \\
+p07 & 0.650 & yes & cracked surface, pothole cut by the frame edge \\
+p10 & 0.822 & yes & small star-shaped pothole \\
+p15 & 0.803 & yes & shallow pothole, shade \\
+p18 & 0.755 & yes & dark earth-filled pothole \\
+p19 & 0.795 & yes & large pothole in cracked asphalt \\
+p20 & 0.831 & yes & rubble-filled pothole \\
+p21 & 0.691 & yes & shallow pale pothole \\
+p28 & 0.191 & no & night photograph \\
+p36 & 0.335 & no & deep cracks, loose material, very close \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, width=0.95\textwidth, height=6cm, bar width=9pt,
+  symbolic x coords={p00,p07,p10,p15,p18,p19,p20,p21,p28,p36},
+  xtick=data, ymin=0, ymax=1, ytick={0,0.2,0.4,0.6,0.8,1.0},
+  ylabel={best score}, ymajorgrids, grid style={gray!30},
+  tick label style={font=\footnotesize}, label style={font=\footnotesize},
+  legend style={font=\scriptsize, at={(0.5,1.04)}, anchor=south, legend columns=3},
+  enlarge x limits=0.07
+]
+\addplot[fill=gray!60, draw=black, forget plot] coordinates {(p00,0.235) (p07,0.650) (p10,0.822) (p15,0.803) (p18,0.755)
+  (p19,0.795) (p20,0.831) (p21,0.691) (p28,0.191) (p36,0.335)};
+\addplot[black, dashed, thick, sharp plot, mark=none, forget plot] coordinates {(p00,0.35) (p36,0.35)};
+\addplot[black, dotted, thick, sharp plot, mark=none, forget plot] coordinates {(p00,0.45) (p36,0.45)};
+\addlegendimage{legend image code/.code={\draw[fill=gray!60,draw=black](0cm,-0.08cm) rectangle (0.3cm,0.08cm);}}
+\addlegendentry{best score}
+\addlegendimage{legend image code/.code={\draw[black,dashed,thick](0cm,0cm)--(0.7cm,0cm);}}
+\addlegendentry{candidate threshold 0.35}
+\addlegendimage{legend image code/.code={\draw[black,dotted,thick](0cm,0cm)--(0.7cm,0cm);}}
+\addlegendentry{confirm threshold 0.45}
+\end{axis}
+\end{tikzpicture}
+\caption{Best score of the detector on each photograph, against the candidate threshold (dashed) and the confirm
+threshold (dotted).}
+\label{fig:scores}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\foreach \n in {p00,p07,p10,p15,p18}{%
+  \begin{subfigure}[t]{0.185\textwidth}\centering
+    \includegraphics[width=\linewidth]{../yolo-evidence/annotated/\n.jpg}\caption*{\footnotesize \n}
+  \end{subfigure}\hfill}
+\\[0.6em]
+\foreach \n in {p19,p20,p21,p28,p36}{%
+  \begin{subfigure}[t]{0.185\textwidth}\centering
+    \includegraphics[width=\linewidth]{../yolo-evidence/annotated/\n.jpg}\caption*{\footnotesize \n}
+  \end{subfigure}\hfill}
+\caption{The ten photographs with the detector's boxes drawn by the car's overlay. Each box carries its label and
+confidence. Images without a box are the three that were not detected.}
+\label{fig:photos}
+\end{figure}
+
+This test has clear limits. Ten photographs are a demonstration and not an accuracy measurement, so seven of ten must
+not be quoted as a recall. The photographs were taken by people holding a camera about a metre above the road, where
+the robot's camera is 14~cm above the floor. In the car the detector also sees only the lower band of the frame and
+needs three confirming frames, and neither condition applies to a single photograph. No photograph without a pothole
+was part of the test, so it gives no false-alarm rate. The scores of a still photograph do not depend on how fast the
+processor runs, but everything that involves time does, and the Pi reports an under-voltage and throttling history that
+limits those results (Section~\ref{sec:power}). The credits of the photographs are in Table~\ref{tab:credits}.
+
+\begin{table}[t]
+\centering
+\caption{Credits of the photographs (Wikimedia Commons file titles; all freely licensed).}
+\label{tab:credits}
+\footnotesize
+\begin{tabular}{llll}
+\toprule
+Image & File title & Author & Licence \\
+\midrule
+p00 & Aicp - 1.jpg & Flp cp & CC BY-SA 4.0 \\
+p07 & Bache destruido.jpg & El bananin alocado & CC BY-SA 4.0 \\
+p10 & Bache en la escuela.jpg & Nuggyland & CC BY 4.0 \\
+p15 & Bache ENP 1.jpg & Se\~nor Cobaya & CC BY 4.0 \\
+p18 & Bache mediano.jpg & Dan crxs & CC BY 4.0 \\
+p19 & Bache Noviembre.jpg & Msofiaa & CC BY 4.0 \\
+p20 & Bache peque\~no 1.jpg & Nalilanii & CC BY 4.0 \\
+p21 & Bache peque\~no CDMX.jpg & PilinsaurioRex & CC0 \\
+p28 & Brv-2.jpg & Venus van & CC BY-SA 4.0 \\
+p36 & Otro bache.jpg & unknown author & CC0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%==============================================================================================================
+\section{Server and web dashboard}\label{sec:server}
+
+\subsection{Storage, addresses and critical zones}
+
+The server stores each detection in SQLite in write-ahead-log mode~\cite{sqlitewal}, opens one short connection per
+operation, and keeps all SQL in one repository class. Pure services compute the statistics and the zones, so they can
+be tested without a database. A zone is found by greedy clustering of reports within 30~m of the cluster centre, and it
+is a warning from three reports and critical from five. Fixed potholes are excluded. The map is drawn with Leaflet and
+the dashboard with Chart.js, both as plain HTML and JavaScript with no build step.
+
+\subsection{Review queue}
+
+A model detection is a claim by a machine, and the first deployment had no way to correct it. A detection now has one
+of four statuses: new, confirmed, fixed or rejected, where rejected means ``not a pothole''. The review page shows the
+oldest unreviewed model detection with its photograph and a box drawn from the stored coordinates, scaled by percentage
+so it fits whatever size the photograph is displayed at. The administrator confirms or rejects it with a button or the
+keys \texttt{c} and \texttt{x}, and can undo the last decision. Rejected reports disappear from the map, the totals and
+the zones in one place, the repository's list method, so that no screen can forget to filter them. The decisions are
+also an asset: an export endpoint returns every reviewed model detection as a labelled example, a pothole or not a
+pothole, with its box and confidence, which is the data a second round of fine-tuning on the robot's own camera needs.
+
+\subsection{Grouping duplicate reports}\label{sec:duplicates}
+
+A car that drives past the same pothole twice reports it twice, and every extra report inflates the zone count. The
+server therefore suggests groups of reports within 6~m of each other, at most ten per group and ignoring positions
+with an accuracy worse than 15~m, and the administrator merges a group or says that its reports are different
+potholes. Nothing is merged automatically and nothing is deleted. A merge makes the oldest report the primary and sets
+\texttt{duplicate\_of} on the others, which are hidden everywhere a rejected report is hidden. A split reverses it and
+records that the reports are different, so the same suggestion does not return.
+
+The grouping takes the reports oldest first, and each joins the nearest group whose centre is within the radius.
+Comparing every report with every group is quadratic. A first version looked up candidate groups in bands of latitude
+one radius tall, which is correct because the distance between two points is never smaller than the Earth's radius
+times their latitude difference. An independent reviewer measured this version on 5\,000 reports along a straight
+east-west road, where every report has the same latitude and falls in the same three bands, and found that it needed
+5.0 seconds, the same cost as the plain scan, and that the dashboard repeated the computation every 15 seconds. The grid
+was made two-dimensional. Inside a latitude band the groups are also cut into longitude cells. A point at latitude
+$\varphi$ has all points within angular distance $\delta$ inside the longitude range
+$\arcsin(\sin\delta/\cos\varphi)$, or at any longitude when the circle reaches a pole, and the cells of a band are as
+wide as that range at the band's most poleward latitude (Listing~\ref{lst:lonspan}).
+
+\begin{lstlisting}[caption={Longitude range that can hold a point within angular distance \texttt{delta}
+(\texttt{server/potholepi\_server/services/duplicates.py}).},label={lst:lonspan}]
+def _lon_span_deg(lat_deg: float, delta: float) -> float:
+    c = math.cos(math.radians(min(90.0, abs(lat_deg))))
+    s = math.sin(delta)
+    if c <= s:                                  # the circle reaches a pole
+        return 360.0
+    return min(360.0, math.degrees(math.asin(s / c)))
+\end{lstlisting}
+
+Table~\ref{tab:dupperf} shows the effect. The grid is only an optimisation, so the tests compare its output with the
+plain scan on random scatters and on roads at latitudes from the equator to the pole, across the antimeridian, and on
+pairs placed 5.99~m apart in every direction. The tests also catch deliberately broken versions: halving the longitude
+range makes 34 duplicate tests fail, looking only at the report's own latitude band makes 40 fail, and removing
+the wrap-around at the antimeridian makes 3 fail.
+
+\begin{table}[t]
+\centering
+\caption{Time to compute the suggestions for 5\,000 reports. The first column was measured by the reviewer and the
+second by the author on the same kind of data.}
+\label{tab:dupperf}
+\begin{tabular}{lrr}
+\toprule
+Layout of the reports & Latitude bands only & Two-dimensional grid \\
+\midrule
+Straight east-west road, 15 km & 5.0 s & 0.03 s \\
+Scattered over 10 km & 0.34 s & 0.04 s \\
+All inside one 6 m spot & -- & 0.10 s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A merge changes several rows, and two administrators in two browser tabs can act at once. A second test showed the
+risk: while one request had rejected a report and not yet committed, a merge that included that report succeeded,
+because it had read the report before the rejection. All write methods now begin with \texttt{BEGIN IMMEDIATE}, which
+takes SQLite's write lock before anything is read, so a second request waits and then validates against the committed
+data (Listing~\ref{lst:lock}). The test that holds the lock from a second connection failed before the change and
+passes after it.
+
+\begin{lstlisting}[caption={Validation under the write lock (\texttt{server/potholepi\_server/repositories/detections.py}).},label={lst:lock}]
+with self.db.connect() as c:
+    c.execute("BEGIN IMMEDIATE")
+    found = {r["id"]: r["duplicate_of"] for r in
+             c.execute(f"SELECT id, duplicate_of FROM detections WHERE id IN ({self._marks(len(wanted))})", wanted)}
+    missing = [i for i in wanted if i not in found]
+    if missing:
+        raise UnknownDetection(missing)
+\end{lstlisting}
+
+%==============================================================================================================
+\section{Mobile application}\label{sec:app}
+
+\subsection{Driving and status}
+
+The drive screen holds a joystick that sends wheel commands at 10 Hz over the WebSocket, a stop button that acts on
+press, a speed selector, the live video, and the manual report button, which asks the car to report at its own GPS fix
+or at the phone's. A status line polls the car every two seconds and shows whether the car is connected, whether the
+GPS has a fix and how many satellites it sees, whether the server is reachable, and the state of the vision system with
+the detector's frame rate. The car's address and port are stored on the phone.
+
+\subsection{The operator view}
+
+The operator could not tell from the application why the car had slowed, and a confirmed pothole produced no feedback.
+The operator view adds three things. A banner with a vibration appears for four seconds when the counter of confirmed
+reports in the car's status goes up. A second banner explains a slowdown by the vision system, and a switch in the
+settings turns the live overlay on or off, with the application sending the choice to the car whenever the car shows a
+different state. The decisions are small pure functions in one TypeScript file, tested by Node's own test runner with
+28 tests that do not need a phone.
+
+A banner built on the car's speed limit would have been wrong. The limit is below one whenever speed control is on,
+because the cap of Table~\ref{tab:decisions} is always applied, so ``slowed by vision'' would have been displayed
+permanently on a calibrated car. The reviewer found this before the feature was finished. The banner is therefore shown
+only when the limit is below one and the detector's action is slow or stop (Listing~\ref{lst:banner}), which still
+shows a fail-safe stop because the fail-safe sets the action to stop.
+
+\begin{lstlisting}[language=Java,caption={Rule for the vision-limit banner (\texttt{mobile/src/components/visionFeedback.ts}).},label={lst:banner}]
+const limit = drive?.limit;
+if (typeof limit !== "number" || !Number.isFinite(limit) || limit >= 1) return null;
+if (action === "cruise") return null;        // the standing speed cap is not a slowdown
+const reason = drive?.limit_reason ? `: ${drive.limit_reason}` : "";
+if (limit <= 0) return { text: `Stopped by vision${reason}`, tone: "danger" };
+return { text: `Slowed by vision to ${Math.round(limit * 100)} %${reason}`, tone: "warn" };
+\end{lstlisting}
+
+Two further defects came from timing. The status request has a four second timeout but is sent every two seconds, so
+two requests can be in flight and the older answer can arrive last. With the report counter, an old answer that carries
+a lower count resets the baseline and the next correct answer then looks like a new confirmation, which would produce a
+false banner and a false vibration on a weak Wi-Fi link. Answers are now applied only if they are newer than the last
+one applied. A single lost answer also no longer discards the baseline, so a pothole confirmed during a one-poll outage
+is still announced.
+
+%==============================================================================================================
+\section{Verification}\label{sec:verification}
+
+\subsection{Automated tests}
+
+Table~\ref{tab:tests} lists the suites at the end of the work. The car and vision suites were run on the Raspberry Pi
+itself, because they need its libraries; the server and application suites were run on the development PC. The browser
+check drives the review page, the dashboard and the map in Chromium with Playwright against a freshly seeded database
+and covers the injection of markup through an address, failed saves, timeouts, missing photographs, the keyboard keys
+and the merge and split controls. The server suite grew from 14 tests at the first audit to 165.
+
+\begin{table}[t]
+\centering
+\caption{Automated tests at the end of the work.}
+\label{tab:tests}
+\begin{tabular}{llr}
+\toprule
+Suite & Where it ran & Tests \\
+\midrule
+Vision runtime and training helpers & Raspberry Pi & 104 \\
+Car service & Raspberry Pi & 57 \\
+Server & development PC & 165 \\
+Application logic & development PC & 28 \\
+Browser check of the web pages & development PC (Chromium) & 49 checks \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Passing tests prove little if they cannot fail, so the important ones were also run against deliberately broken code.
+Each of the following mutations was caught: a statistics filter that ignored rejected reports, a merge that kept the
+newest report as primary (12 failures), a split that forgot to record the dismissal, statistics that ignored merged
+reports, suggestions that ignored dismissals, and, in the browser check, a merge button that dismissed instead, a
+missing confirmation before a split and the loss of the guard against stale answers.
+
+\subsection{Independent reviews}
+
+Each feature was reviewed by a separate reviewer who read the diff, ran the tests and tried to break the code, and the
+findings were fixed with a test first. Table~\ref{tab:reviews} lists them. The reviews changed the code materially. The
+duplicate-report review found a request that returned a server error on a large identifier and a way to write more than
+a million rows with one call; the operator-view review found the permanent banner described in Section~\ref{sec:app}.
+
+\begin{table}[htbp]
+\centering
+\caption{Independent reviews and what they found.}
+\label{tab:reviews}
+\begin{tabular}{p{3.2cm}p{4.4cm}p{6.6cm}}
+\toprule
+Feature & Findings & Examples of what was fixed \\
+\midrule
+Detection overlay & three review rounds & label placement tested on rendered output, rate-limited error
+logging, finite box coordinates \\
+Review queue & 2 medium, 4 low & separate messages for a failed save and a failed refill, a request
+timeout, skipping a report deleted by another tab \\
+Duplicate reports & 4 medium, several low & id validation (500 error, quadratic dismissals), the east-west grid
+cost, confirmation before a split, stale polls \\
+Operator view & 2 medium, 6 low & permanent slowdown banner, out-of-order status answers \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The mobile screens themselves were not run on a phone for this report, because that needs the Expo runtime on a device.
+They were checked by the typechecker, which reports a single error that already existed in the video component, and by
+the tests of the logic they call.
+
+%==============================================================================================================
+\section{What the real hardware showed}\label{sec:hardware}
+
+\subsection{Detector speed}
+
+The car service reports the detector's frame rate, measured over windows of five seconds. Table~\ref{tab:fps} gives the
+readings taken on the Pi with the service running and the camera facing an empty scene. The first reading was taken
+just after a restart and the others later in the same working session.
+
+\begin{table}[t]
+\centering
+\caption{Detector frame rate reported by the car service on the Raspberry Pi 4.}
+\label{tab:fps}
+\begin{tabular}{lr}
+\toprule
+Reading & Frames per second \\
+\midrule
+Just after a service restart & 7.9 \\
+Later, first five-second window & 4.4 \\
+Later, second five-second window & 6.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Three confirming frames at the speed cap of 0.20~m/s mean that the car travels at least 0.08~m at 7.9 frames per
+second, 0.10~m at 6.3 and 0.14~m at 4.4 before the pothole is confirmed. These are computed from the readings and the
+cap and not measured stopping distances. The longest of them, 0.14~m, is almost half of the 0.3~m of the nearest entry in
+the distance table.
+
+\subsection{Under-voltage and throttling as a limit on the vision results}\label{sec:power}
+
+The Pi's own register reports what happened since the last start. At the time of the last reading
+\texttt{vcgencmd get\_throttled} returned \texttt{0x50000}, which means that an under-voltage event has occurred
+(bit 16) and that the processor has been throttled (bit 18) since the system started~\cite{vcgencmd}. Neither condition
+was active at that moment, and the core temperature was 75.0~$^\circ$C. The frame rate varies by almost a factor of two
+between two readings of the same scene, and the register offers the likely cause: the car's supply drops under load and
+the processor slows down. This was not isolated with a controlled test.
+
+For the computer vision work this is a limit that applies to every result that depends on time. Inference on the Pi
+runs on the CPU, so a throttled processor processes fewer frames per second. Fewer frames mean a longer wait for the
+three confirming frames, a longer distance travelled before the stop, a larger gap between the detector's picture and
+the car's position, and boxes on the live overlay that expire before they are drawn, since the overlay shows only boxes
+younger than half a second and shows none below about two frames per second. The thresholds were chosen and the
+distance table was calibrated without knowing how often the supply fails, so a frame rate that is stable during a
+calibration is not guaranteed during a drive. Until the power supply is replaced or the supply current is measured
+under load, a measured stopping distance and a recall figure from the robot's own camera cannot be given for a fixed
+operating condition, and both are still missing.
+
+%==============================================================================================================
+\begin{thebibliography}{9}\small
+
+\bibitem{ultralytics} G. Jocher, A. Chaurasia and J. Qiu, \emph{Ultralytics YOLO}, software, AGPL-3.0,
+\url{https://github.com/ultralytics/ultralytics}.
+
+\bibitem{redmon} J. Redmon, S. Divvala, R. Girshick and A. Farhadi, You only look once: unified, real-time object
+detection, \emph{Proc. IEEE CVPR}, 2016.
+
+\bibitem{ncnn} Tencent, \emph{ncnn: a high-performance neural network inference framework optimized for the mobile
+platform}, \url{https://github.com/Tencent/ncnn}.
+
+\bibitem{rdd2022} D. Arya et al., RDD2022: a multi-national image dataset for automatic road damage detection,
+arXiv:2209.08538, 2022.
+
+\bibitem{commons} Wikimedia Commons, Category: Potholes,
+\url{https://commons.wikimedia.org/wiki/Category:Potholes}.
+
+\bibitem{nominatim} OpenStreetMap Foundation, Nominatim usage policy,
+\url{https://operations.osmfoundation.org/policies/nominatim/}.
+
+\bibitem{sqlitewal} SQLite documentation, Write-ahead logging, \url{https://www.sqlite.org/wal.html}.
+
+\bibitem{vcgencmd} Raspberry Pi Ltd, Raspberry Pi OS documentation, vcgencmd,
+\url{https://www.raspberrypi.com/documentation/computers/os.html#vcgencmd}.
+
+\end{thebibliography}
+
+\end{document}

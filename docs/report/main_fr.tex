@@ -1,0 +1,851 @@
+\documentclass[a4paper,11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[french]{babel}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.16}
+\usepackage[hidelinks]{hyperref}
+
+\setcounter{secnumdepth}{2}
+\setcounter{tocdepth}{2}
+\captionsetup{font=small,labelfont=rm,labelsep=period}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.7em}
+\renewcommand{\arraystretch}{1.1}
+\renewcommand{\lstlistingname}{Extrait}
+
+\lstset{
+  basicstyle=\footnotesize\ttfamily,
+  frame=tb,
+  numbers=none,
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  aboveskip=0.6em,
+  belowskip=0.2em,
+  language=Python
+}
+
+% ---- Noms : à compléter avant de rendre le rapport ------------------------------------------------------
+\newcommand{\authorname}{Saif}
+\newcommand{\peerone}{\rule{7cm}{0.4pt}}
+\newcommand{\peertwo}{\rule{7cm}{0.4pt}}
+\newcommand{\peerthree}{\rule{7cm}{0.4pt}}
+\newcommand{\peerfour}{\rule{7cm}{0.4pt}}
+% ---------------------------------------------------------------------------------------------------------
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+\includegraphics[width=7.5cm]{fsb_logo.jpg}\par
+\vspace{0.8cm}
+{\large Université de Carthage\par}
+{\large Faculté des Sciences de Bizerte\par}
+\vspace{0.3cm}
+{\large Cycle d'ingénieur 2 (CI2) \textbullet{} Année universitaire 2026/2027\par}
+\vspace{2cm}
+{\LARGE Pothole Pi\par}
+\vspace{0.6cm}
+{\Large Une voiture robot qui détecte les nids-de-poule avec YOLO et les cartographie\par}
+\vspace{2cm}
+{\large Projet du cours d'Internet des objets (IoT)\par}
+\vspace{2.5cm}
+\begin{tabular}{ll}
+Auteur : & \authorname \\[1.2em]
+Membre de l'équipe 1 : & \peerone \\[1.2em]
+Membre de l'équipe 2 : & \peertwo \\[1.2em]
+Membre de l'équipe 3 : & \peerthree \\[1.2em]
+Membre de l'équipe 4 : & \peerfour \\
+\end{tabular}
+\vfill
+27 décembre 2026
+\end{titlepage}
+
+\begin{abstract}
+\noindent
+Pothole Pi est une petite voiture robot construite autour d'un Raspberry Pi 4. Elle cherche les nids-de-poule avec un
+détecteur YOLO11n, enregistre chacun avec une photo et une position GPS, et l'envoie à un serveur qui affiche les
+signalements sur une carte, les regroupe en zones critiques et permet à un administrateur de les vérifier. Une
+application pour téléphone conduit la voiture et montre ce que fait son système de vision. Ce rapport décrit les trois
+programmes, la chaîne de détection des nids-de-poule, les valeurs d'étalonnage mesurées sur la voiture réelle et les
+preuves de fonctionnement. Sur dix photographies nettes de vrais nids-de-poule, le détecteur déployé a trouvé le nid-de-poule
+dans sept d'entre elles, avec une confiance comprise entre 0,65 et 0,83, et en a manqué trois. Aucune mesure du rappel
+de la détection à partir de la caméra du robot n'existe encore, et le Pi indique avoir subi une sous-tension et un
+bridage depuis son dernier démarrage, ce qui limite la confiance que l'on peut accorder à la cadence d'images, et donc
+à la distance de confirmation, du système de vision.
+\end{abstract}
+
+\tableofcontents
+\clearpage
+
+%==============================================================================================================
+\section{Introduction}
+
+Aujourd'hui, un nid-de-poule est découvert quand un conducteur le heurte ou quand un citoyen le signale. Un véhicule qui
+roule le long d'une route, reconnaît seul les nids-de-poule et signale chacun d'eux avec une position et une photographie
+remplacerait cette découverte fortuite par un relevé continu. Ce projet construit une version réduite de ce véhicule et
+du logiciel qui l'entoure. La voiture est un châssis à deux moteurs piloté par un Raspberry Pi 4 à travers un pilote de
+moteurs L298N, avec un récepteur GPS GY-NEO6MV2 et une caméra Raspberry Pi Camera Module 2. Un serveur sur un PC Linux
+enregistre les signalements, retrouve l'adresse de chacun et les affiche. Une application pour téléphone conduit la
+voiture avec un joystick et montre la vidéo en direct.
+
+La section~\ref{sec:architecture} décrit l'organisation des trois programmes et leurs échanges. La
+section~\ref{sec:calibration} énumère ce qu'il a fallu mesurer sur la voiture réelle avant qu'un résultat de vision ait
+un sens. La section~\ref{sec:yolo} est le cœur du travail : le détecteur, les règles qui transforment les détections en
+décisions de conduite et les preuves sur de vraies photographies. Les sections~\ref{sec:server} et~\ref{sec:app}
+couvrent le serveur et l'application pour téléphone, y compris trois fonctions ajoutées en fin de projet : la file de
+vérification, le regroupement des signalements en double et la vue de l'opérateur. La section~\ref{sec:verification}
+présente les tests et les revues indépendantes, et la section~\ref{sec:hardware} rend compte de ce que le matériel réel a
+montré.
+
+Le travail a suivi la même routine pour chaque fonction : une courte spécification écrite, un plan, des tests écrits
+avant le code et vus en échec, une implémentation sur sa propre branche git, puis une revue par un relecteur distinct qui
+n'avait pas écrit le code. Le dépôt compte 41 commits sur l'arbre fusionné et une branche par fonction.
+
+%==============================================================================================================
+\section{Architecture du système}\label{sec:architecture}
+
+\subsection{Trois programmes et leurs interfaces}
+
+Le système se compose de trois programmes qui partagent un même réseau local : le service de la voiture sur le
+Raspberry Pi, le serveur sur un PC Linux et l'application mobile sur un téléphone. La figure~\ref{fig:architecture}
+montre les liaisons et le tableau~\ref{tab:modules} donne la taille de chaque partie. Le service de la voiture et le
+serveur sont des applications FastAPI écrites en Python, et le serveur garde ses données dans SQLite. L'application
+mobile utilise Expo et React Native avec TypeScript (react-native 0.74.5). Chaque module Python a les mêmes couches : les
+routes traduisent HTTP en appels, les services portent la logique, et la couche la plus basse touche le matériel ou la
+base de données.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  node distance=1.5cm and 3.6cm,
+  box/.style={draw, rounded corners=2pt, align=center, minimum width=4.2cm, minimum height=1.5cm, font=\small},
+  arr/.style={-{Stealth[length=2.2mm]}, thick},
+  lab/.style={font=\scriptsize, align=center}
+]
+\node[box] (phone) {Application mobile\\Expo, React Native};
+\node[box, right=of phone] (car) {Service de la voiture, port 8080\\Raspberry Pi 4\\moteurs, caméra, GPS, YOLO};
+\node[box, below=of car] (server) {Serveur, port 8000\\PC Linux\\SQLite, carte, tableau de bord};
+\draw[arr] (phone) -- node[above, lab]{WebSocket de conduite\\vidéo MJPEG\\état, signalement} (car);
+\draw[arr] (car) -- node[right, lab, xshift=1mm]{POST des détections\\POST de la télémétrie toutes les 2 s} (server);
+\end{tikzpicture}
+\caption{Les trois programmes. Le téléphone ne parle qu'à la voiture. La voiture envoie chaque détection et sa position
+au serveur, qui ne répond jamais de son côté.}
+\label{fig:architecture}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Taille du code sur l'arbre fusionné (lignes, blancs et commentaires compris ; colonnes « Code » et « Tests » en lignes).}
+\label{tab:modules}
+\begin{tabular}{lllrr}
+\toprule
+Partie & Langage & Rôle & Code & Tests \\
+\midrule
+Service voiture & Python & conduite, caméra, GPS & 1\,557 & 856 \\
+Vision embarquée & Python & détecteur, décisions & 1\,008 & 833 \\
+Entraînement & Python & données, évaluation & 2\,621 & -- \\
+Serveur & Python & API, stockage, zones & 1\,267 & 1\,597 \\
+Pages web & HTML, JS, CSS & carte, tableau & 1\,282 & -- \\
+Appli mobile & TypeScript & conduite, réglages & 1\,196 & 153 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Le téléphone commande la voiture par un WebSocket et reçoit la vidéo sous forme de flux MJPEG affiché dans une WebView,
+car le composant d'image de React Native ne sait pas lire le MJPEG sur Android. Quand un nid-de-poule est confirmé, ou
+quand l'opérateur appuie sur le bouton de signalement manuel, la voiture choisit une position et envoie la détection avec
+une photographie au serveur. Elle utilise son propre point GPS si celui-ci date d'au plus cinq secondes et, sinon, la
+position du téléphone, et la source de chaque position est enregistrée avec le signalement. Le serveur cherche l'adresse
+une seule fois par détection avec Nominatim et se rabat sur Photon, avec au moins 1,1 seconde entre deux requêtes et un
+cache persistant, comme l'exige la politique d'utilisation d'OpenStreetMap~\cite{nominatim}.
+
+\subsection{Règles de sécurité du service de la voiture}
+
+La voiture est le seul composant qui bouge, donc toutes les règles de sécurité sont placées chez elle. Un chien de garde
+arrête les moteurs quand aucune commande n'est arrivée depuis 0,5 seconde, et la voiture s'arrête aussi quand le
+WebSocket de commande se ferme. Le téléphone n'envoie des commandes que tant que le joystick est tenu et envoie un seul
+arrêt quand il est relâché. La puissance des moteurs est plafonnée, car les moteurs TT sont prévus pour 3 à 6 V et le
+L298N retire environ 2 V sur l'alimentation de 12 V de huit piles AA. L'extrait~\ref{lst:watchdog} est le chien de garde.
+La vision ne peut que rendre la voiture plus lente que ne le demande l'opérateur : la limite qu'elle calcule multiplie la
+commande du conducteur et ne dépasse jamais un.
+
+\begin{lstlisting}[caption={Le chien de garde de la conduite (\texttt{car/potholepi\_car/services/drive.py}).},label={lst:watchdog}]
+def _watchdog(self) -> None:
+    while not self._stop.wait(0.1):
+        with self.lock:
+            if self.car.moving and time.monotonic() - self.last_cmd > self.timeout:
+                self.car.stop()
+                log.warning("watchdog: no command for %.1f s -> STOP", self.timeout)
+\end{lstlisting}
+
+\subsection{Câblage}
+
+Le tableau~\ref{tab:wiring} donne les connexions. Les cavaliers d'activation du pilote de moteurs restent en place : la
+vitesse est donc réglée par PWM sur les quatre broches d'entrée et les broches d'activation ne sont pas reliées. Seule la
+masse est commune entre le Pi et l'alimentation des moteurs.
+
+\begin{table}[t]
+\centering
+\caption{Câblage du pilote de moteurs et du récepteur GPS (numérotation BCM).}
+\label{tab:wiring}
+\begin{tabular}{llll}
+\toprule
+Appareil & Signal & GPIO du Pi & Broche physique \\
+\midrule
+L298N & IN1 & 17 & 11 \\
+L298N & IN2 & 27 & 13 \\
+L298N & IN3 & 22 & 15 \\
+L298N & IN4 & 23 & 16 \\
+L298N & GND & GND & 6 \\
+GPS & TX vers RXD du Pi & 15 & 10 \\
+GPS & RX depuis TXD du Pi & 14 & 8 \\
+GPS & VCC, GND & 5 V, GND & 4, 9 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%==============================================================================================================
+\section{Étalonnage et mesures sur la voiture réelle}\label{sec:calibration}
+
+\subsection{Ce qui a été mesuré et ce que cela a remplacé}
+
+L'exécution de la vision refuse de démarrer tant que ses valeurs d'étalonnage ne sont pas fixées. La classe
+\texttt{VisionConfig} les garde à \texttt{None} et chaque consommateur appelle une méthode qui lève
+\texttt{NotCalibratedError} : la voiture ne peut donc pas rouler avec un nombre inventé. Le
+tableau~\ref{tab:calib} donne les valeurs de la configuration de la voiture. La hauteur de caméra de 0,14~m diffère des
+0,10~m supposés à la conception, et l'inclinaison vers le bas de 9,92 degrés diffère du montage à l'horizontale supposé
+par le premier audit de la vision. Les valeurs du tableau remplacent ces hypothèses de conception. La caméra est montée
+à l'envers : chaque image est donc tournée de 180 degrés dans la chaîne de la caméra avant d'atteindre le flux, les
+instantanés et le détecteur.
+
+\begin{table}[t]
+\centering
+\caption{Valeurs d'étalonnage enregistrées dans la configuration de la voiture.}
+\label{tab:calib}
+\begin{tabular}{lr}
+\toprule
+Grandeur & Valeur \\
+\midrule
+Modèle de caméra & IMX219 (Camera Module 2) \\
+Hauteur de la caméra au-dessus du sol & 0,14 m \\
+Inclinaison de l'axe optique vers le bas & 9,92 degrés \\
+Champ de vision vertical & 49,86 degrés \\
+Lignes de l'image données au détecteur & 232 à 480 sur 480 \\
+Exposition fixe et gain analogique & 5\,000 \textmu s, 16 \\
+Vitesse à pleine commande, roues en l'air & 0,455 m/s \\
+Plafond de vitesse quand la vision est active & 0,20 m/s \\
+Seuils de candidat et de confirmation & 0,35, 0,45 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La distance d'un objet posé au sol se lit sur la ligne de l'image de son bord inférieur. Le tableau~\ref{tab:distance}
+donne les couples produits par l'étalonnage, et l'exécution interpole entre eux. La relation est raide près de la
+voiture : la ligne change de 54 pixels entre 0,3 et 0,4~m, mais de seulement 18 entre 0,8 et 1,0~m, ce qui explique que
+l'estimation de la distance soit la moins précise pour les objets éloignés.
+
+\begin{table}[t]
+\centering
+\caption{Table des distances : ligne de l'image du bord inférieur d'un objet posé au sol, selon sa distance.}
+\label{tab:distance}
+\begin{tabular}{rrrrrrr}
+\toprule
+Distance (m) & 0,3 & 0,4 & 0,5 & 0,6 & 0,8 & 1,0 \\
+Ligne & 379 & 325 & 293 & 269 & 240 & 222 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{La vitesse et le plafond de vitesse}
+
+Le Pi est alimenté par une prise murale et son câble ne permet qu'environ 50~cm de déplacement : une course de 2~m
+n'était donc pas possible. La vitesse à pleine commande a donc été estimée à partir de la rotation des roues, voiture
+soulevée, ce qui a donné 0,455~m/s. Le plafond de vitesse de la vision est la vitesse visée divisée par cette valeur,
+soit $0{,}20/0{,}455 = 0{,}44$ de la pleine commande. Comme l'estimation vient de roues sans charge, la vitesse
+réellement atteinte au sol sous ce plafond n'a pas été mesurée.
+
+\subsection{Une panne matérielle trouvée par un essai sur établi}
+
+Dans l'application, la marche arrière ne faisait tourner qu'une roue. Un essai sur établi, voiture soulevée, l'a
+reproduit : une roue suivait la commande et l'autre non. Après qu'un fil mal enfoncé a été remis en place, le même essai
+a fait tourner les deux roues. La panne était dans le câblage et le logiciel n'a pas été modifié.
+
+\subsection{GPS}
+
+Le récepteur est lu par l'UART, avec un analyseur qui vérifie la somme de contrôle NMEA de chaque phrase. À l'intérieur,
+la voiture indique l'absence de point GPS avec zéro satellite alors que la liaison série est connectée, ce qui
+correspond au besoin du récepteur d'avoir le ciel dégagé. Un point GPS en extérieur n'a pas été testé pour ce rapport.
+
+%==============================================================================================================
+\section{Détection des nids-de-poule avec YOLO}\label{sec:yolo}
+
+\subsection{Le modèle et les données d'entraînement}
+
+Le détecteur est un YOLO11n~\cite{ultralytics,redmon} à une seule classe, initialisé avec les poids COCO, entraîné
+pendant 80 époques avec des images de 480 pixels sur le GPU du PC en 4\,663 secondes, puis exporté vers
+NCNN~\cite{ncnn} en virgule flottante 32 bits avec une entrée de 224 sur 480 pixels. Le fichier de poids pèse 10,4~Mo.
+Comme Ultralytics est publié sous la licence AGPL-3.0, les poids exportés héritent de cette obligation.
+
+Le tableau~\ref{tab:data} donne la composition des données d'entraînement. Les photographies routières réelles viennent
+du jeu de données RDD2022~\cite{rdd2022} et d'un second jeu public ; toutes montrent des nids-de-poule vus à hauteur de
+conducteur. Un nid-de-poule vu d'une caméra placée à 10 ou 14 cm du sol a un autre aspect : les photographies réelles ont
+donc aussi été reprojetées vers la géométrie de caméra du robot, et un générateur procédural a produit des images
+directement dans cette géométrie. Aucune image de la caméra du robot lui-même ne figure dans l'entraînement, et le
+modèle n'a jamais été affiné sur une telle image.
+
+\begin{table}[t]
+\centering
+\caption{Données d'entraînement par nature. Les parts sont calculées sur les 13\,435 images d'entraînement.}
+\label{tab:data}
+\begin{tabular}{lrr}
+\toprule
+Nature & Images (env.) & Part \\
+\midrule
+Photographies réelles, point de vue du conducteur & 2\,814 & 21\,\% \\
+Photographies réelles reprojetées (caméra du robot) & 1\,069 & 8\,\% \\
+Images produites par un générateur procédural & 9\,552 & 71\,\% \\
+Images de la caméra du robot & 0 & 0\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+L'ensemble de test mis de côté n'a été utilisé qu'une fois. Le tableau~\ref{tab:map} donne le résultat par nature
+d'image. Le chiffre sur les photographies réelles est le seul qui dise quelque chose des vrais nids-de-poule, et il est
+modeste : la précision moyenne à un IoU de 0,5 vaut 0,561. Le 0,995 sur les images générées montre que ces images sont
+faciles pour le modèle et ne doit pas être lu comme une exactitude. Le même raisonnement vaut pour le score de validation
+de 0,888, dominé par les images générées.
+
+\begin{table}[t]
+\centering
+\caption{mAP50 sur l'ensemble de test figé, par nature d'image (une exécution, 2026-11-23).}
+\label{tab:map}
+\begin{tabular}{lr}
+\toprule
+Images de test & mAP50 \\
+\midrule
+Photographies routières réelles & 0,561 \\
+Photographies réelles reprojetées vers la caméra du robot & 0,726 \\
+Images produites par un générateur procédural & 0,995 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Des détections aux décisions de conduite}
+
+Sur la voiture, chaque image est recadrée sur les lignes 232 à 480, mise au format d'entrée avec des bandes, passée dans
+NCNN sur quatre fils d'exécution du processeur, puis décodée, avec une suppression des non-maxima à un IoU de 0,5. La
+figure~\ref{fig:pipeline} montre la chaîne. Une image seule n'est pas fiable : un confirmateur suit donc chaque boîte
+détectée d'une image à l'autre par appariement d'IoU et ne confirme un nid-de-poule que s'il a été vu au niveau du seuil
+de confirmation, ou au-dessus, dans trois des cinq dernières images (extrait~\ref{lst:confirmer}). Une détection
+au-dessus du seuil de candidat de 0,35 suffit pour ralentir la voiture, et un nid-de-poule confirmé l'arrête.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  node distance=0.55cm,
+  blk/.style={draw, rounded corners=2pt, align=center, minimum width=2.2cm, minimum height=1.2cm, font=\footnotesize},
+  arr/.style={-{Stealth[length=2mm]}, thick}
+]
+\node[blk] (cam) {Caméra\\640$\times$480};
+\node[blk, right=of cam] (crop) {Recadrage\\lignes 232--480\\bandes};
+\node[blk, right=of crop] (net) {NCNN\\YOLO11n\\NMS 0,5};
+\node[blk, right=of net] (conf) {Confirmateur\\3 images sur 5};
+\node[blk, right=of conf] (dec) {Décision\\rouler, ralentir,\\arrêter};
+\draw[arr] (cam) -- (crop);
+\draw[arr] (crop) -- (net);
+\draw[arr] (net) -- (conf);
+\draw[arr] (conf) -- (dec);
+\end{tikzpicture}
+\caption{La chaîne de vision embarquée. La décision fixe une limite de vitesse pour le service de conduite et, pour un
+nid-de-poule confirmé, déclenche un seul signalement.}
+\label{fig:pipeline}
+\end{figure}
+
+\begin{lstlisting}[caption={La règle de confirmation (\texttt{vision/robot/confirmer.py}) : une piste est confirmée quand
+elle a dépassé le seuil de confirmation dans \texttt{hits} des \texttt{window} dernières images.},label={lst:confirmer}]
+if d is not None:
+    t.box, t.conf, t.last_seen = tuple(d.box), d.conf, self.frame
+    t.history.append(d.conf >= self.conf)
+    res.candidates.append(t)
+else:
+    t.history.append(False)
+if not t.confirmed and sum(t.history) >= self.hits:
+    t.confirmed = True
+\end{lstlisting}
+
+Le tableau~\ref{tab:decisions} donne la limite de vitesse que fixe chaque état. La limite multiplie la commande de
+l'opérateur. Avec le plafond calculé à la section~\ref{sec:calibration}, une route dégagée fait rouler la voiture à 0,44
+de la pleine commande, un candidat en vue à la moitié de cela, et un nid-de-poule confirmé maintient la voiture à
+l'arrêt pendant deux secondes pendant qu'un signalement est envoyé.
+
+\begin{table}[t]
+\centering
+\caption{Décisions de la politique de vision et limite qu'elles appliquent à la commande du conducteur.}
+\label{tab:decisions}
+\begin{tabular}{llr}
+\toprule
+État & Action & Limite \\
+\midrule
+Aucune image depuis plus de 1,0 s & arrêter & 0 \\
+Nid-de-poule tout juste confirmé, puis pendant 2,0 s & arrêter & 0 \\
+Candidat en vue & ralentir & 0,22 \\
+Route dégagée & rouler & 0,44 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{S'arrêter en sécurité quand le détecteur tombe en panne}
+
+Les règles de décision couvrent une caméra qui cesse de fournir des images, mais pas un détecteur qui lève une erreur ou
+se bloque dans l'appel du modèle. La première version du processus de travail aurait laissé la voiture rouler à sa
+dernière limite dans les deux cas : un fil de supervision a donc été ajouté. Le processus de travail met à jour un
+signal de vie avant et après chaque image, et le superviseur arrête la voiture et note la raison quand ce signal est plus
+vieux que le délai d'image (extrait~\ref{lst:failsafe}). Une erreur sur une image ne termine pas la boucle : elle est
+consignée au plus une fois toutes les dix secondes, la voiture est maintenue à l'arrêt, et la boucle reprend d'elle-même
+quand des images sont de nouveau traitées. Sept tests couvrent ces cas, dont un détecteur qui ne rend jamais la main et un
+autre qui lève une erreur à chaque appel.
+
+\begin{lstlisting}[caption={La sécurité en cas de panne (\texttt{car/potholepi\_car/services/detection.py}).},label={lst:failsafe}]
+def _fail_safe(self, reason: str) -> None:
+    self.last.update(state="error", action="stop", reason=reason)
+    if self.drive is not None and self.s.VISION_SPEED_CONTROL:
+        self.drive.set_limit(0.0, reason)
+
+def _supervise(self) -> None:
+    timeout = self.detector.policy.frame_timeout_s
+    while not self._stop.wait(0.1):
+        if time.monotonic() - self._heartbeat > timeout:
+            self._fail_safe(f"vision stalled: detector not responding for {timeout:.1f} s")
+\end{lstlisting}
+
+\subsection{L'incrustation en direct}
+
+Pour voir ce que voit le détecteur, la voiture dessine les boîtes des candidats et des nids-de-poule confirmés du moment
+sur son flux en direct et sur ses instantanés, avec l'étiquette et la confiance. L'ambre marque un candidat et le rouge un
+nid-de-poule confirmé par la règle des trois sur cinq. L'incrustation n'est dessinée que dans le flux et les instantanés.
+La photographie jointe à un signalement, les images données au détecteur et les sessions enregistrées restent intactes :
+la photographie qui sert de preuve ne porte donc jamais de dessin. Les boîtes de plus d'une demi-seconde ne sont pas
+dessinées, et au plus les trois plus proches sont montrées.
+
+\subsection{Preuves sur de vraies photographies}\label{sec:evidence}
+
+Pour montrer le détecteur déployé sur de vrais nids-de-poule, il a été exécuté sur dix photographies de la catégorie
+publique «~Potholes~» de Wikimedia Commons~\cite{commons}. Les dix ont été choisies en regardant les photographies, avant
+d'exécuter le modèle. La règle était : un nid-de-poule bien visible, photographié de face, sur de l'asphalte nu, sans
+véhicule, personne, bâtiment, bordure ni détritus autour. Elles viennent des 36 photographies de la catégorie qui ont pu
+être téléchargées. Chaque photographie a été placée dans une image de 640 sur 480 avec des bandes grises et donnée à
+tout le détecteur, sur le Raspberry Pi lui-même, avec le code de la voiture et les seuils du
+tableau~\ref{tab:calib}. Les boîtes ont été dessinées avec le code d'incrustation de la voiture. Dans ce test, une boîte
+rouge signifie un score d'au moins 0,45, car la règle des trois sur cinq ne peut pas s'appliquer à une image seule.
+
+Le détecteur a trouvé le nid-de-poule dans sept des dix photographies. Chacune des sept porte exactement une boîte, sur le
+nid-de-poule, et aucune autre boîte n'apparaît dans aucune image. Les scores des sept vont de 0,65 à 0,83, avec une
+moyenne de 0,76 (tableau~\ref{tab:photos}, figures~\ref{fig:scores} et~\ref{fig:photos}). Il n'en a pas détecté trois.
+La photographie p36 a atteint 0,335, juste sous le seuil de candidat de 0,35 : elle montre un nid-de-poule très fissuré,
+rempli de matériau meuble, pris de très près ; un seuil de 0,30 aurait fait dessiner une boîte. La photographie p00 a
+atteint 0,235 : une petite plaque claire de gravats, vue sous un angle rasant sous l'ombre d'arbres. La photographie p28,
+prise de nuit, a atteint 0,191. Les vues sombres, peu contrastées et rasantes sont donc les cas faibles observés.
+
+\begin{table}[t]
+\centering
+\caption{Résultat du détecteur pour chaque photographie. Une boîte est dessinée quand le meilleur score atteint 0,35.}
+\label{tab:photos}
+\begin{tabular}{lrcl}
+\toprule
+Image & Score & Boîte & Remarque \\
+\midrule
+p00 & 0,235 & non & plaque de gravats, angle rasant, ombres d'arbres \\
+p07 & 0,650 & oui & surface fissurée, nid-de-poule coupé par le bord \\
+p10 & 0,822 & oui & petit nid-de-poule en étoile \\
+p15 & 0,803 & oui & nid-de-poule peu profond, à l'ombre \\
+p18 & 0,755 & oui & nid-de-poule sombre rempli de terre \\
+p19 & 0,795 & oui & grand nid-de-poule dans l'asphalte fissuré \\
+p20 & 0,831 & oui & nid-de-poule rempli de gravats \\
+p21 & 0,691 & oui & nid-de-poule peu profond et clair \\
+p28 & 0,191 & non & photographie de nuit \\
+p36 & 0,335 & non & fissures profondes, matériau meuble, très proche \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, width=0.95\textwidth, height=6cm, bar width=9pt,
+  symbolic x coords={p00,p07,p10,p15,p18,p19,p20,p21,p28,p36},
+  xtick=data, ymin=0, ymax=1, ytick={0,0.2,0.4,0.6,0.8,1.0},
+  ylabel={meilleur score}, ymajorgrids, grid style={gray!30},
+  tick label style={font=\footnotesize}, label style={font=\footnotesize},
+  legend style={font=\scriptsize, at={(0.5,1.04)}, anchor=south, legend columns=3},
+  enlarge x limits=0.07
+]
+\addplot[fill=gray!60, draw=black, forget plot] coordinates {(p00,0.235) (p07,0.650) (p10,0.822) (p15,0.803) (p18,0.755)
+  (p19,0.795) (p20,0.831) (p21,0.691) (p28,0.191) (p36,0.335)};
+\addplot[black, dashed, thick, sharp plot, mark=none, forget plot] coordinates {(p00,0.35) (p36,0.35)};
+\addplot[black, dotted, thick, sharp plot, mark=none, forget plot] coordinates {(p00,0.45) (p36,0.45)};
+\addlegendimage{legend image code/.code={\draw[fill=gray!60,draw=black](0cm,-0.08cm) rectangle (0.3cm,0.08cm);}}
+\addlegendentry{meilleur score}
+\addlegendimage{legend image code/.code={\draw[black,dashed,thick](0cm,0cm)--(0.7cm,0cm);}}
+\addlegendentry{seuil de candidat 0,35}
+\addlegendimage{legend image code/.code={\draw[black,dotted,thick](0cm,0cm)--(0.7cm,0cm);}}
+\addlegendentry{seuil de confirmation 0,45}
+\end{axis}
+\end{tikzpicture}
+\caption{Meilleur score du détecteur pour chaque photographie, face au seuil de candidat (tirets) et au seuil de
+confirmation (pointillés).}
+\label{fig:scores}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\foreach \n in {p00,p07,p10,p15,p18}{%
+  \begin{subfigure}[t]{0.185\textwidth}\centering
+    \includegraphics[width=\linewidth]{../yolo-evidence/annotated/\n.jpg}\caption*{\footnotesize \n}
+  \end{subfigure}\hfill}
+\\[0.6em]
+\foreach \n in {p19,p20,p21,p28,p36}{%
+  \begin{subfigure}[t]{0.185\textwidth}\centering
+    \includegraphics[width=\linewidth]{../yolo-evidence/annotated/\n.jpg}\caption*{\footnotesize \n}
+  \end{subfigure}\hfill}
+\caption{Les dix photographies avec les boîtes du détecteur dessinées par l'incrustation de la voiture. Chaque boîte
+porte son étiquette et sa confiance. Les images sans boîte sont les trois qui n'ont pas été détectées.}
+\label{fig:photos}
+\end{figure}
+
+Ce test a des limites nettes. Dix photographies sont une démonstration et non une mesure d'exactitude : sept sur dix ne
+doit donc pas être cité comme un rappel. Les photographies ont été prises par des personnes tenant un appareil à environ
+un mètre au-dessus de la route, alors que la caméra du robot est à 14~cm du sol. Sur la voiture, le détecteur ne voit en
+outre que la bande inférieure de l'image et exige trois images de confirmation ; aucune de ces deux conditions ne
+s'applique à une photographie isolée. Aucune photographie sans nid-de-poule ne faisait partie du test : il ne donne donc
+aucun taux de fausses alarmes. Les scores d'une photographie fixe ne dépendent pas de la vitesse du processeur, mais tout
+ce qui fait intervenir le temps en dépend, et le Pi signale un historique de sous-tension et de bridage qui limite ces
+résultats (section~\ref{sec:power}). Les crédits des photographies figurent au tableau~\ref{tab:credits}.
+
+\begin{table}[t]
+\centering
+\caption{Crédits des photographies (titres des fichiers de Wikimedia Commons ; toutes sous licence libre).}
+\label{tab:credits}
+\footnotesize
+\begin{tabular}{llll}
+\toprule
+Image & Titre du fichier & Auteur & Licence \\
+\midrule
+p00 & Aicp - 1.jpg & Flp cp & CC BY-SA 4.0 \\
+p07 & Bache destruido.jpg & El bananin alocado & CC BY-SA 4.0 \\
+p10 & Bache en la escuela.jpg & Nuggyland & CC BY 4.0 \\
+p15 & Bache ENP 1.jpg & Se\~nor Cobaya & CC BY 4.0 \\
+p18 & Bache mediano.jpg & Dan crxs & CC BY 4.0 \\
+p19 & Bache Noviembre.jpg & Msofiaa & CC BY 4.0 \\
+p20 & Bache peque\~no 1.jpg & Nalilanii & CC BY 4.0 \\
+p21 & Bache peque\~no CDMX.jpg & PilinsaurioRex & CC0 \\
+p28 & Brv-2.jpg & Venus van & CC BY-SA 4.0 \\
+p36 & Otro bache.jpg & auteur inconnu & CC0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%==============================================================================================================
+\section{Serveur et tableau de bord web}\label{sec:server}
+
+\subsection{Stockage, adresses et zones critiques}
+
+Le serveur enregistre chaque détection dans SQLite en mode journal à écriture anticipée~\cite{sqlitewal}, ouvre une
+connexion courte par opération et garde tout le SQL dans une seule classe de dépôt. Des services purs calculent les
+statistiques et les zones, ce qui permet de les tester sans base de données. Une zone est trouvée par regroupement
+glouton des signalements situés à moins de 30~m du centre du groupe ; elle est en alerte à partir de trois signalements
+et critique à partir de cinq. Les nids-de-poule réparés sont exclus. La carte est dessinée avec Leaflet et le tableau de
+bord avec Chart.js, tous deux en HTML et JavaScript simples, sans étape de compilation.
+
+\subsection{File de vérification}
+
+Une détection du modèle est une affirmation d'une machine, et le premier déploiement n'offrait aucun moyen de la
+corriger. Une détection a maintenant l'un de quatre statuts : nouvelle, confirmée, réparée ou rejetée, où rejetée
+signifie «~ce n'est pas un nid-de-poule~». La page de vérification montre la plus ancienne détection du modèle non
+vérifiée, avec sa photographie et une boîte dessinée à partir des coordonnées enregistrées, mises à l'échelle en
+pourcentage pour s'adapter à la taille d'affichage de la photographie. L'administrateur confirme ou rejette avec un
+bouton ou avec les touches \texttt{c} et \texttt{x}, et peut annuler la dernière décision. Les signalements rejetés
+disparaissent de la carte, des totaux et des zones en un seul endroit, la méthode de liste du dépôt, si bien qu'aucun
+écran ne peut oublier de les filtrer. Les décisions sont aussi un atout : un point d'accès d'export renvoie chaque
+détection du modèle vérifiée sous forme d'exemple étiqueté, nid-de-poule ou non, avec sa boîte et sa confiance, soit les
+données dont a besoin un second affinage sur la caméra du robot.
+
+\subsection{Regroupement des signalements en double}\label{sec:duplicates}
+
+Une voiture qui passe deux fois devant le même nid-de-poule le signale deux fois, et chaque signalement en trop gonfle le
+compte de la zone. Le serveur propose donc des groupes de signalements situés à moins de 6~m les uns des autres, au plus
+dix par groupe et en ignorant les positions dont la précision est pire que 15~m ; l'administrateur fusionne un groupe ou
+indique que ses signalements concernent des nids-de-poule différents. Rien n'est fusionné automatiquement et rien n'est
+supprimé. Une fusion fait du signalement le plus ancien le principal et renseigne \texttt{duplicate\_of} sur les autres,
+qui sont masqués partout où un signalement rejeté est masqué. Une séparation inverse l'opération et enregistre que les
+signalements sont différents, afin que la même proposition ne revienne pas.
+
+Le regroupement prend les signalements du plus ancien au plus récent, et chacun rejoint le groupe le plus proche dont le
+centre est dans le rayon. Comparer chaque signalement à chaque groupe est quadratique. Une première version cherchait les
+groupes candidats dans des bandes de latitude hautes d'un rayon, ce qui est correct puisque la distance entre deux points
+n'est jamais inférieure au rayon de la Terre multiplié par leur écart de latitude. Un relecteur indépendant a mesuré cette
+version sur 5\,000 signalements le long d'une route rectiligne est-ouest, où tous les signalements ont la même latitude
+et tombent dans les trois mêmes bandes : elle demandait 5,0 secondes, soit le coût du balayage simple, et le tableau de
+bord refaisait le calcul toutes les 15 secondes. La grille est devenue bidimensionnelle. À l'intérieur d'une bande de
+latitude, les groupes sont aussi découpés en cellules de longitude. Un point à la latitude $\varphi$ a tous les points
+situés à une distance angulaire $\delta$ dans l'intervalle de longitude $\arcsin(\sin\delta/\cos\varphi)$, ou à n'importe
+quelle longitude quand le cercle atteint un pôle, et les cellules d'une bande sont aussi larges que cet intervalle à la
+latitude la plus proche du pôle de la bande (extrait~\ref{lst:lonspan}).
+
+\begin{lstlisting}[caption={Intervalle de longitude pouvant contenir un point à distance angulaire \texttt{delta}
+(\texttt{server/potholepi\_server/services/duplicates.py}).},label={lst:lonspan}]
+def _lon_span_deg(lat_deg: float, delta: float) -> float:
+    c = math.cos(math.radians(min(90.0, abs(lat_deg))))
+    s = math.sin(delta)
+    if c <= s:                                  # the circle reaches a pole
+        return 360.0
+    return min(360.0, math.degrees(math.asin(s / c)))
+\end{lstlisting}
+
+Le tableau~\ref{tab:dupperf} montre l'effet. La grille n'est qu'une optimisation : les tests comparent donc sa sortie avec
+celle du balayage simple sur des semis aléatoires et sur des routes de l'équateur au pôle, de part et d'autre de
+l'antiméridien, et sur des paires placées à 5,99~m l'une de l'autre dans toutes les directions. Les tests attrapent aussi
+des versions volontairement cassées : diviser par deux l'intervalle de longitude fait échouer 34 tests de doublons, ne
+regarder que la bande de latitude du signalement en fait échouer 40, et supprimer le bouclage à l'antiméridien en fait
+échouer 3.
+
+\begin{table}[t]
+\centering
+\caption{Temps de calcul des propositions pour 5\,000 signalements. La première colonne a été mesurée par le relecteur et
+la seconde par l'auteur sur le même genre de données.}
+\label{tab:dupperf}
+\begin{tabular}{lrr}
+\toprule
+Disposition des signalements & Bandes de latitude seules & Grille bidimensionnelle \\
+\midrule
+Route rectiligne est-ouest, 15 km & 5,0 s & 0,03 s \\
+Dispersés sur 10 km & 0,34 s & 0,04 s \\
+Tous dans un rayon de 6 m & -- & 0,10 s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Une fusion modifie plusieurs lignes, et deux administrateurs dans deux onglets peuvent agir en même temps. Un second test
+a montré le risque : pendant qu'une requête avait rejeté un signalement sans l'avoir encore validé, une fusion qui
+incluait ce signalement a réussi, parce qu'elle l'avait lu avant le rejet. Toutes les méthodes d'écriture commencent
+maintenant par \texttt{BEGIN IMMEDIATE}, qui prend le verrou d'écriture de SQLite avant toute lecture : une seconde requête
+attend, puis valide face aux données déjà enregistrées (extrait~\ref{lst:lock}). Le test qui tient le verrou depuis une
+seconde connexion échouait avant la modification et réussit après.
+
+\begin{lstlisting}[caption={Validation sous le verrou d'écriture\\(\texttt{server/potholepi\_server/repositories/detections.py}).},label={lst:lock}]
+with self.db.connect() as c:
+    c.execute("BEGIN IMMEDIATE")
+    found = {r["id"]: r["duplicate_of"] for r in
+             c.execute(f"SELECT id, duplicate_of FROM detections WHERE id IN ({self._marks(len(wanted))})", wanted)}
+    missing = [i for i in wanted if i not in found]
+    if missing:
+        raise UnknownDetection(missing)
+\end{lstlisting}
+
+%==============================================================================================================
+\section{Application mobile}\label{sec:app}
+
+\subsection{Conduite et état}
+
+L'écran de conduite comporte un joystick qui envoie des commandes de roues à 10 Hz par le WebSocket, un bouton d'arrêt
+qui agit à l'appui, un sélecteur de vitesse, la vidéo en direct et le bouton de signalement manuel, qui demande à la
+voiture de signaler à son propre point GPS ou à celui du téléphone. Une ligne d'état interroge la voiture toutes les
+deux secondes et indique si la voiture est connectée, si le GPS a un point et combien de satellites il voit, si le serveur
+est joignable, et l'état du système de vision avec la cadence d'images du détecteur. L'adresse et le port de la voiture
+sont mémorisés sur le téléphone.
+
+\subsection{La vue de l'opérateur}
+
+L'opérateur ne pouvait pas savoir par l'application pourquoi la voiture avait ralenti, et un nid-de-poule confirmé ne
+donnait aucun retour. La vue de l'opérateur ajoute trois choses. Une bannière accompagnée d'une vibration apparaît
+pendant quatre secondes quand le compteur de signalements confirmés dans l'état de la voiture augmente. Une seconde
+bannière explique un ralentissement dû au système de vision, et un interrupteur dans les réglages active ou désactive
+l'incrustation en direct, l'application envoyant le choix à la voiture chaque fois que celle-ci montre un autre état. Les
+décisions sont de petites fonctions pures dans un seul fichier TypeScript, testées par le lanceur de tests de Node
+lui-même avec 28 tests qui ne demandent pas de téléphone.
+
+Une bannière construite sur la limite de vitesse de la voiture aurait été fausse. La limite est inférieure à un dès que le
+contrôle de vitesse est actif, parce que le plafond du tableau~\ref{tab:decisions} est toujours appliqué : «~ralenti par la
+vision~» se serait affiché en permanence sur une voiture étalonnée. Le relecteur l'a trouvé avant la fin de la fonction. La
+bannière ne s'affiche donc que si la limite est inférieure à un et si l'action du détecteur est ralentir ou arrêter
+(extrait~\ref{lst:banner}), ce qui montre encore un arrêt de sécurité, puisque la sécurité en cas de panne règle l'action
+sur arrêter.
+
+\begin{lstlisting}[language=Java,caption={Règle de la bannière de limite de vision (\texttt{mobile/src/components/visionFeedback.ts}).},label={lst:banner}]
+const limit = drive?.limit;
+if (typeof limit !== "number" || !Number.isFinite(limit) || limit >= 1) return null;
+if (action === "cruise") return null;        // the standing speed cap is not a slowdown
+const reason = drive?.limit_reason ? `: ${drive.limit_reason}` : "";
+if (limit <= 0) return { text: `Stopped by vision${reason}`, tone: "danger" };
+return { text: `Slowed by vision to ${Math.round(limit * 100)} %${reason}`, tone: "warn" };
+\end{lstlisting}
+
+Deux autres défauts venaient du temps. La requête d'état a un délai de quatre secondes mais est envoyée toutes les deux
+secondes : deux requêtes peuvent donc être en cours et la réponse la plus ancienne peut arriver en dernier. Avec le
+compteur de signalements, une vieille réponse portant un compte plus bas remet la référence à zéro, et la réponse correcte
+suivante ressemble alors à une nouvelle confirmation, ce qui produirait une fausse bannière et une fausse vibration sur
+une liaison Wi-Fi faible. Les réponses ne sont désormais appliquées que si elles sont plus récentes que la dernière
+appliquée. Une seule réponse perdue n'efface plus non plus la référence : un nid-de-poule confirmé pendant une panne d'une
+seule interrogation est donc encore annoncé.
+
+%==============================================================================================================
+\section{Vérification}\label{sec:verification}
+
+\subsection{Tests automatiques}
+
+Le tableau~\ref{tab:tests} énumère les suites à la fin du travail. Les suites de la voiture et de la vision ont été
+exécutées sur le Raspberry Pi lui-même, car elles ont besoin de ses bibliothèques ; les suites du serveur et de
+l'application l'ont été sur le PC de développement. La vérification par navigateur pilote la page de vérification, le
+tableau de bord et la carte dans Chromium avec Playwright, sur une base de données fraîchement initialisée, et couvre
+l'injection de balisage par une adresse, les enregistrements en échec, les délais dépassés, les photographies absentes,
+les touches du clavier et les commandes de fusion et de séparation. La suite du serveur est passée de 14 tests lors du
+premier audit à 165.
+
+\begin{table}[t]
+\centering
+\caption{Tests automatiques à la fin du travail.}
+\label{tab:tests}
+\begin{tabular}{llr}
+\toprule
+Suite & Où elle a été exécutée & Tests \\
+\midrule
+Vision embarquée et entraînement & Raspberry Pi & 104 \\
+Service de la voiture & Raspberry Pi & 57 \\
+Serveur & PC de développement & 165 \\
+Logique de l'application & PC de développement & 28 \\
+Pages web, navigateur Chromium & PC de développement & 49 contrôles \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Des tests qui réussissent ne prouvent pas grand-chose s'ils ne peuvent pas échouer : les plus importants ont donc aussi été
+exécutés sur du code volontairement cassé. Chacune des mutations suivantes a été détectée : un filtre de statistiques qui
+ignorait les signalements rejetés, une fusion qui gardait le plus récent comme principal (12 échecs), une séparation qui
+oubliait d'enregistrer le rejet, des statistiques qui ignoraient les signalements fusionnés, des propositions qui
+ignoraient les rejets et, dans la vérification par navigateur, un bouton de fusion qui rejetait à la place, l'absence de
+confirmation avant une séparation et la perte de la protection contre les réponses périmées.
+
+\subsection{Revues indépendantes}
+
+Chaque fonction a été relue par un relecteur distinct qui a lu les changements, exécuté les tests et essayé de casser le
+code, et les constats ont été corrigés en écrivant d'abord un test. Le tableau~\ref{tab:reviews} les énumère. Les revues
+ont changé le code de façon importante. La revue des signalements en double a trouvé une requête qui renvoyait une erreur
+serveur sur un identifiant trop grand et un moyen d'écrire plus d'un million de lignes en un seul appel ; la revue de la vue
+de l'opérateur a trouvé la bannière permanente décrite à la section~\ref{sec:app}.
+
+\begin{table}[htbp]
+\centering
+\caption{Revues indépendantes et ce qu'elles ont trouvé.}
+\label{tab:reviews}
+\begin{tabular}{p{3.2cm}p{4.4cm}p{6.6cm}}
+\toprule
+Fonction & Constats & Exemples de corrections \\
+\midrule
+Incrustation de détection & trois tours de revue & placement des étiquettes testé sur l'image rendue, journalisation
+des erreurs limitée en fréquence, coordonnées de boîtes finies \\
+File de vérification & 2 moyens, 4 mineurs & messages séparés pour un enregistrement et un rechargement en échec,
+délai d'attente des requêtes, saut d'un signalement supprimé par un autre onglet \\
+Signalements en double & 4 moyens, plusieurs mineurs & validation des identifiants (erreur 500, rejets quadratiques),
+coût de la grille est-ouest, confirmation avant une séparation, interrogations périmées \\
+Vue de l'opérateur & 2 moyens, 6 mineurs & bannière de ralentissement permanente, réponses d'état dans le désordre \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Les écrans de l'application mobile n'ont pas été exécutés sur un téléphone pour ce rapport, car cela demande l'environnement
+Expo sur un appareil. Ils ont été contrôlés par le vérificateur de types, qui signale une seule erreur déjà présente dans
+le composant vidéo, et par les tests de la logique qu'ils appellent.
+
+%==============================================================================================================
+\section{Ce que le matériel réel a montré}\label{sec:hardware}
+
+\subsection{Vitesse du détecteur}
+
+Le service de la voiture indique la cadence d'images du détecteur, mesurée sur des fenêtres de cinq secondes. Le
+tableau~\ref{tab:fps} donne les relevés faits sur le Pi, service en marche et caméra tournée vers une scène vide. Le
+premier relevé a été pris juste après un redémarrage et les autres plus tard dans la même séance de travail.
+
+\begin{table}[t]
+\centering
+\caption{Cadence d'images du détecteur indiquée par le service de la voiture sur le Raspberry Pi 4.}
+\label{tab:fps}
+\begin{tabular}{lr}
+\toprule
+Relevé & Images par seconde \\
+\midrule
+Juste après un redémarrage du service & 7,9 \\
+Plus tard, première fenêtre de cinq secondes & 4,4 \\
+Plus tard, seconde fenêtre de cinq secondes & 6,3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Trois images de confirmation au plafond de vitesse de 0,20~m/s signifient que la voiture parcourt au moins 0,08~m à 7,9
+images par seconde, 0,10~m à 6,3 et 0,14~m à 4,4 avant que le nid-de-poule soit confirmé. Ces distances sont calculées à
+partir des relevés et du plafond ; ce ne sont pas des distances d'arrêt mesurées. La plus longue, 0,14~m, représente
+presque la moitié des 0,3~m de la plus proche entrée de la table des distances.
+
+\subsection{Sous-tension et bridage comme limite des résultats de vision}\label{sec:power}
+
+Le registre propre du Pi indique ce qui s'est passé depuis le dernier démarrage. Lors du dernier relevé,
+\texttt{vcgencmd get\_throttled} a renvoyé \texttt{0x50000}, ce qui signifie qu'un événement de sous-tension s'est produit
+(bit 16) et que le processeur a été bridé (bit 18) depuis le démarrage du système~\cite{vcgencmd}. Aucune de ces deux
+conditions n'était active à cet instant, et la température du cœur était de 75,0~$^\circ$C. La cadence d'images varie
+presque du simple au double entre deux relevés de la même scène, et le registre propose la cause probable : l'alimentation
+de la voiture chute sous charge et le processeur ralentit. Cela n'a pas été isolé par un essai contrôlé.
+
+Pour le travail de vision par ordinateur, c'est une limite qui s'applique à tout résultat dépendant du temps. L'inférence
+sur le Pi s'exécute sur le processeur : un processeur bridé traite donc moins d'images par seconde. Moins d'images
+signifient une attente plus longue pour les trois images de confirmation, une distance parcourue plus grande avant
+l'arrêt, un écart plus grand entre l'image du détecteur et la position de la voiture, et des boîtes de l'incrustation en
+direct qui expirent avant d'être dessinées, puisque l'incrustation ne montre que des boîtes de moins d'une demi-seconde et
+n'en montre aucune sous environ deux images par seconde. Les seuils ont été choisis et la table des distances a été
+étalonnée sans savoir à quelle fréquence l'alimentation défaille : une cadence stable pendant un étalonnage n'est donc pas
+garantie pendant un trajet. Tant que l'alimentation n'est pas remplacée ou que le courant fourni n'est pas mesuré sous
+charge, on ne peut donner, pour une condition de fonctionnement fixée, ni une distance d'arrêt mesurée ni un chiffre de
+rappel obtenu avec la caméra du robot, et les deux manquent encore.
+
+%==============================================================================================================
+\begin{thebibliography}{9}\small
+
+\bibitem{ultralytics} G. Jocher, A. Chaurasia et J. Qiu, \emph{Ultralytics YOLO}, logiciel, AGPL-3.0,
+\url{https://github.com/ultralytics/ultralytics}.
+
+\bibitem{redmon} J. Redmon, S. Divvala, R. Girshick et A. Farhadi, You only look once: unified, real-time object
+detection, \emph{Proc. IEEE CVPR}, 2016.
+
+\bibitem{ncnn} Tencent, \emph{ncnn: a high-performance neural network inference framework optimized for the mobile
+platform}, \url{https://github.com/Tencent/ncnn}.
+
+\bibitem{rdd2022} D. Arya et al., RDD2022: a multi-national image dataset for automatic road damage detection,
+arXiv:2209.08538, 2022.
+
+\bibitem{commons} Wikimedia Commons, Category: Potholes,
+\url{https://commons.wikimedia.org/wiki/Category:Potholes}.
+
+\bibitem{nominatim} OpenStreetMap Foundation, Nominatim usage policy,
+\url{https://operations.osmfoundation.org/policies/nominatim/}.
+
+\bibitem{sqlitewal} Documentation de SQLite, Write-ahead logging, \url{https://www.sqlite.org/wal.html}.
+
+\bibitem{vcgencmd} Raspberry Pi Ltd, documentation de Raspberry Pi OS, vcgencmd,
+\url{https://www.raspberrypi.com/documentation/computers/os.html#vcgencmd}.
+
+\end{thebibliography}
+
+\end{document}
