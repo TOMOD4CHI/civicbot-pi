@@ -215,3 +215,17 @@ kbd { font: 12px ui-monospace, monospace; padding: 1px 6px; border-radius: 4px; 
 /* the `hidden` attribute loses to the display rules above, so say it explicitly */
 .review[hidden], .nophoto[hidden], .toast[hidden], .empty-state[hidden], .notice[hidden], .bbox[hidden] { display: none; }
 @media (max-width: 900px) { .review { grid-template-columns: 1fr; } }
+
+/* ---------- possible duplicates ---------- */
+.dups { margin-bottom: 16px; }
+.dups[hidden] { display: none; }
+.dupgroup { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-top: 12px; }
+.duphead { font-weight: 600; margin-bottom: 8px; }
+.dupitems { display: flex; gap: 12px; flex-wrap: wrap; }
+.dupitem { width: 240px; }
+.dupshot { position: relative; background: var(--surface-2); border-radius: 6px; overflow: hidden; line-height: 0; min-height: 90px; }
+.dupshot img { width: 100%; height: auto; display: block; }
+.dupshot .nophoto { font-size: 12px; }
+.dupcap { font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.35; overflow-wrap: anywhere; }
+.dupactions { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+.waits { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }

@@ -6,20 +6,26 @@ const API = {
     if (!r.ok) throw httpError(path, r.status);
     return r.json();
   },
-  async patch(path, body) {
+  patch: (path, body) => API.send("PATCH", path, body),
+  post: (path, body) => API.send("POST", path, body),
+  async send(method, path, body) {
     const r = await timedFetch(path, {
-      method: "PATCH",
+      method,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(body ?? {}),
     });
     if (!r.ok) throw httpError(path, r.status);
-    return r.json();
+    return r.status === 204 ? null : r.json();
   },
   detections: (q = {}) => API.get("/api/detections?" + new URLSearchParams(clean(q))),
   hotspots: (q = {}) => API.get("/api/hotspots?" + new URLSearchParams(clean(q))),
   stats: () => API.get("/api/stats"),
   telemetry: () => API.get("/api/telemetry/latest"),
   setStatus: (id, status) => API.patch(`/api/detections/${id}`, { status }),
+  duplicates: (q = {}) => API.get("/api/review/duplicates?" + new URLSearchParams(clean(q))),
+  merge: (ids) => API.post("/api/detections/merge", { ids }),
+  unmerge: (id) => API.post(`/api/detections/${id}/unmerge`),
+  dismiss: (ids) => API.post("/api/review/duplicates/dismiss", { ids }),
   reviewQueue: (q = {}) => API.get("/api/review/queue?" + new URLSearchParams(clean(q))),
 };
 

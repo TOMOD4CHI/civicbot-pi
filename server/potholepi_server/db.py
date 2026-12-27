@@ -30,10 +30,19 @@ CREATE TABLE IF NOT EXISTS detections (
     address_source  TEXT,                       -- nominatim | photon | cache
     geocode_tries   INTEGER NOT NULL DEFAULT 0,
     status          TEXT    NOT NULL DEFAULT 'new',      -- new | confirmed | fixed | rejected (not a pothole)
-    reviewed_at     REAL                         -- unix s of the admin's confirm/reject decision
+    reviewed_at     REAL,                        -- unix s of the admin's confirm/reject decision
+    duplicate_of    INTEGER                      -- merged into this detection (its primary); NULL = standalone/primary
 );
 CREATE INDEX IF NOT EXISTS idx_det_created ON detections(created_at);
 CREATE INDEX IF NOT EXISTS idx_det_geo ON detections(lat, lon);
+
+-- pairs the admin answered "different potholes" for (a < b), so the same suggestion does not come back
+CREATE TABLE IF NOT EXISTS merge_dismissed (
+    a          INTEGER NOT NULL,
+    b          INTEGER NOT NULL,
+    created_at REAL    NOT NULL,
+    PRIMARY KEY (a, b)
+);
 
 CREATE TABLE IF NOT EXISTS geocode_cache (
     lat_key   REAL NOT NULL,
@@ -61,6 +70,9 @@ class Database:
                 c.execute("ALTER TABLE detections ADD COLUMN distance_m REAL")
             if "reviewed_at" not in cols:         # databases created before the review queue
                 c.execute("ALTER TABLE detections ADD COLUMN reviewed_at REAL")
+            if "duplicate_of" not in cols:        # databases created before duplicate merging
+                c.execute("ALTER TABLE detections ADD COLUMN duplicate_of INTEGER")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_det_dup ON detections(duplicate_of)")
 
     @contextmanager
     def connect(self):

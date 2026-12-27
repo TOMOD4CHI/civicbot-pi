@@ -147,8 +147,21 @@ async function refreshWaiting() {
   } catch (e) { /* the count is a nicety; the statistics matter more */ }
 }
 
+async function refreshDuplicates() {
+  try {
+    const q = await API.duplicates({ limit: 1 });
+    const a = $("dups-link");
+    a.textContent = "";
+    const b = document.createElement("b");
+    b.textContent = fmt.num(q.total);
+    a.append(b, " possible duplicates \u2192");
+    a.hidden = q.total === 0;
+  } catch (e) { /* a nicety, like the waiting count */ }
+}
+
 async function refresh() {
   refreshWaiting();
+  refreshDuplicates();
   try {
     render(await API.stats());
   } catch (e) {
