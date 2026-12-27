@@ -1,0 +1,138 @@
+{
+ "candidate_conf": 0.35,
+ "confirm_conf": 0.45,
+ "input": [
+  224,
+  480
+ ],
+ "nms_iou": 0.5,
+ "images": [
+  {
+   "file": "p00.jpg",
+   "max_conf": 0.235,
+   "detections": []
+  },
+  {
+   "file": "p07.jpg",
+   "max_conf": 0.65,
+   "detections": [
+    {
+     "conf": 0.65,
+     "box": [
+      202,
+      55,
+      407,
+      186
+     ],
+     "tier": "confirmed"
+    }
+   ]
+  },
+  {
+   "file": "p10.jpg",
+   "max_conf": 0.822,
+   "detections": [
+    {
+     "conf": 0.822,
+     "box": [
+      205,
+      131,
+      418,
+      318
+     ],
+     "tier": "confirmed"
+    }
+   ]
+  },
+  {
+   "file": "p15.jpg",
+   "max_conf": 0.803,
+   "detections": [
+    {
+     "conf": 0.803,
+     "box": [
+      214,
+      136,
+      405,
+      286
+     ],
+     "tier": "confirmed"
+    }
+   ]
+  },
+  {
+   "file": "p18.jpg",
+   "max_conf": 0.755,
+   "detections": [
+    {
+     "conf": 0.755,
+     "box": [
+      214,
+      173,
+      446,
+      353
+     ],
+     "tier": "confirmed"
+    }
+   ]
+  },
+  {
+   "file": "p19.jpg",
+   "max_conf": 0.795,
+   "detections": [
+    {
+     "conf": 0.795,
+     "box": [
+      168,
+      109,
+      499,
+      415
+     ],
+     "tier": "confirmed"
+    }
+   ]
+  },
+  {
+   "file": "p20.jpg",
+   "max_conf": 0.831,
+   "detections": [
+    {
+     "conf": 0.831,
+     "box": [
+      193,
+      234,
+      381,
+      408
+     ],
+     "tier": "confirmed"
+    }
+   ]
+  },
+  {
+   "file": "p21.jpg",
+   "max_conf": 0.691,
+   "detections": [
+    {
+     "conf": 0.691,
+     "box": [
+      262,
+      168,
+      421,
+      284
+     ],
+     "tier": "confirmed"
+    }
+   ]
+  },
+  {
+   "file": "p28.jpg",
+   "max_conf": 0.191,
+   "detections": []
+  },
+  {
+   "file": "p36.jpg",
+   "max_conf": 0.335,
+   "detections": []
+  }
+ ]
+}
