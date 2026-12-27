@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pothole Pi · Review</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">⬤</span>Pothole Pi</div>
+    <nav class="nav">
+      <a href="/">Map</a>
+      <a href="/dashboard">Dashboard</a>
+      <a href="/review" class="active">Review</a>
+      <a href="/docs" target="_blank" rel="noopener">API</a>
+    </nav>
+    <div class="spacer"></div>
+  </header>
+
+  <div class="page">
+    <div class="page-head">
+      <div>
+        <h1>Review detections</h1>
+        <p>Is this a real pothole? Rejected detections leave the map and the statistics.</p>
+      </div>
+      <div class="waiting" id="waiting">Loading…</div>
+    </div>
+
+    <div id="error" class="notice error" role="alert" hidden></div>
+    <div id="empty" class="card empty-state" hidden>All caught up. Nothing is waiting for review.</div>
+
+    <section id="review" class="card review" hidden>
+      <div class="shot">
+        <img id="photo" alt="Photo of the detection">
+        <div id="box" class="bbox" hidden></div>
+        <div id="nophoto" class="nophoto" hidden>Photo unavailable</div>
+      </div>
+      <div>
+        <dl class="facts" id="facts"></dl>
+        <div class="actions">
+          <button id="btn-confirm" class="btn primary" type="button">Confirm pothole <kbd>c</kbd></button>
+          <button id="btn-reject" class="btn danger" type="button">Not a pothole <kbd>x</kbd></button>
+        </div>
+        <p class="hint">Keyboard: <kbd>c</kbd> confirm · <kbd>x</kbd> not a pothole · <kbd>u</kbd> undo</p>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden>
+    <span id="toast-text"></span>
+    <button id="btn-undo" class="btn" type="button">Undo <kbd>u</kbd></button>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/review.js"></script>
+</body>
+</html>

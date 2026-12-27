@@ -16,6 +16,7 @@ def compute_stats(detections: list[dict], radius_m: float, warning_min: int,
                   critical_min: int, now: float | None = None, days: int = 30) -> dict:
     now = now or time.time()
     today = _day(now)
+    detections = [d for d in detections if d["status"] != "rejected"]      # "not a pothole" counts nowhere
     open_dets = [d for d in detections if d["status"] != "fixed"]
     zones = compute_hotspots(open_dets, radius_m, warning_min, critical_min)
 

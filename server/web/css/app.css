@@ -102,6 +102,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .pin.new { background: var(--critical); }
 .pin.confirmed { background: var(--warning); }
 .pin.fixed { background: var(--ok); }
+.pin.rejected { background: var(--muted); opacity: .6; }
 #map.zoomed-in .zone-halo { display: none; }
 /* live car marker (not a pothole) */
 .car-icon {
@@ -151,6 +152,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .badge.warning { background: color-mix(in srgb, var(--warning) 20%, transparent); color: var(--warning); }
 .badge.new { background: color-mix(in srgb, var(--critical) 15%, transparent); color: var(--critical); }
 .badge.confirmed { background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning); }
+.badge.rejected { background: var(--surface-2); color: var(--muted); }
 .badge.fixed { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
 
 /* ---------- dashboard ---------- */
@@ -187,3 +189,29 @@ table.data td.num { text-align: right; font-variant-numeric: tabular-nums; }
   .topbar { gap: 12px; }
   .live .label-text { display: none; }
 }
+
+/* ---------- review queue ---------- */
+.waiting { font-size: 13px; color: var(--muted); }
+.waiting b { color: var(--text); font-size: 20px; font-variant-numeric: tabular-nums; }
+.notice { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; border: 1px solid var(--border); background: var(--surface-2); }
+.notice.error { border-color: var(--critical); color: var(--critical); }
+.empty-state { text-align: center; padding: 48px 16px; color: var(--muted); font-size: 16px; }
+.review { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 20px; align-items: start; }
+.shot { position: relative; background: var(--surface-2); border-radius: 8px; overflow: hidden; min-height: 160px; line-height: 0; }
+.shot img { width: 100%; height: auto; display: block; }
+.bbox { position: absolute; border: 3px solid var(--critical); border-radius: 3px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); pointer-events: none; }
+.nophoto { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; line-height: 1.4; color: var(--muted); }
+.facts { margin: 0 0 16px; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.actions .btn { padding: 12px 18px; font-size: 15px; }
+.btn.danger { background: var(--critical); border-color: var(--critical); color: #fff; }
+.btn:disabled { opacity: .55; cursor: wait; }
+kbd { font: 12px ui-monospace, monospace; padding: 1px 6px; border-radius: 4px; background: rgba(127, 127, 127, .25); margin-left: 6px; }
+.hint { color: var(--muted); font-size: 12px; margin-top: 12px; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; gap: 12px; align-items: center;
+  background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow); border-radius: 10px; padding: 10px 14px; z-index: 2000; }
+/* the `hidden` attribute loses to the display rules above, so say it explicitly */
+.review[hidden], .nophoto[hidden], .toast[hidden], .empty-state[hidden], .notice[hidden], .bbox[hidden] { display: none; }
+@media (max-width: 900px) { .review { grid-template-columns: 1fr; } }

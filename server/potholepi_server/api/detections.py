@@ -4,6 +4,8 @@ from __future__ import annotations
 import base64
 import binascii
 
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from ..schemas import DetectionIn, DetectionOut, StatusUpdate
@@ -39,8 +41,10 @@ def list_detections(request: Request,
                     since: float | None = Query(None, description="unix seconds"),
                     until: float | None = Query(None, description="unix seconds"),
                     source: str | None = None, status: str | None = None,
+                    review: Literal["pending"] | None = Query(None, description="pending = model detections not yet reviewed"),
                     limit: int = Query(5000, ge=1, le=50000)):
-    return request.app.state.ctx.repo.list(since, until, source, status, limit)
+    """Rejected ("not a pothole") detections are left out unless `status=rejected` is asked for."""
+    return request.app.state.ctx.repo.list(since, until, source, status, limit, pending=review == "pending")
 
 
 @router.get("/{det_id}", response_model=DetectionOut)

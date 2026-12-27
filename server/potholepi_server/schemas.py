@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 Source = Literal["car_gps", "phone_gps"]
 Trigger = Literal["manual", "model"]
-Status = Literal["new", "confirmed", "fixed"]
+Status = Literal["new", "confirmed", "fixed", "rejected"]
 
 
 class DetectionIn(BaseModel):
@@ -51,6 +51,22 @@ class DetectionOut(BaseModel):
     city: str | None
     address_source: str | None
     status: str
+    reviewed_at: float | None = None
+
+
+class LabelledDetection(BaseModel):
+    """One reviewed model detection, ready to use as a labelled training example."""
+    id: int
+    label: Literal["pothole", "not_pothole"]
+    bbox: list[float] | None
+    confidence: float | None
+    image_url: str | None
+    reviewed_at: float | None
+
+
+class ReviewQueue(BaseModel):
+    total: int                     # all pending, not just this page
+    items: list[DetectionOut]
 
 
 class StatusUpdate(BaseModel):

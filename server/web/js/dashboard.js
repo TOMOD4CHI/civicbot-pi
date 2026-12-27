@@ -135,7 +135,20 @@ function render(st) {
     : `<tr><td class="empty">No detection yet. Press “Send location” in the app.</td></tr>`;
 }
 
+async function refreshWaiting() {
+  try {
+    const q = await API.reviewQueue({ limit: 1 });
+    const a = $("review-link");
+    a.textContent = "";
+    const b = document.createElement("b");
+    b.textContent = fmt.num(q.total);
+    a.append(b, " waiting for review \u2192");
+    a.hidden = false;
+  } catch (e) { /* the count is a nicety; the statistics matter more */ }
+}
+
 async function refresh() {
+  refreshWaiting();
   try {
     render(await API.stats());
   } catch (e) {

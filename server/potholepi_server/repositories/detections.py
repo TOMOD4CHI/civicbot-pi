@@ -45,8 +45,14 @@ class DetectionRepository:
 
     def list(self, since: float | None = None, until: float | None = None,
              source: str | None = None, status: str | None = None,
-             limit: int = 5000) -> list[dict]:
+             limit: int = 5000, include_rejected: bool = False, pending: bool = False) -> list[dict]:
+        """Newest first. Rejected ("not a pothole") rows are hidden unless asked for, so the map, the
+        statistics and the hotspots stay clean without each of them having to filter."""
         where, args = [], []
+        if not include_rejected and status != "rejected":
+            where.append("status != 'rejected'")
+        if pending:
+            where.append(self.PENDING)
         if since is not None:
             where.append("created_at >= ?"); args.append(since)
         if until is not None:
@@ -64,9 +70,37 @@ class DetectionRepository:
         return [row_to_dict(r) for r in rows]
 
     def set_status(self, det_id: int, status: str) -> bool:
+        """reviewed_at is stamped by a decision (confirmed / rejected), cleared by going back to new,
+        and left alone by fixed (a repair is not a review)."""
         with self.db.connect() as c:
-            return c.execute("UPDATE detections SET status=? WHERE id=?",
-                             (status, det_id)).rowcount > 0
+            if status in ("confirmed", "rejected"):
+                cur = c.execute("UPDATE detections SET status=?, reviewed_at=? WHERE id=?",
+                                (status, time.time(), det_id))
+            elif status == "new":
+                cur = c.execute("UPDATE detections SET status=?, reviewed_at=NULL WHERE id=?", (status, det_id))
+            else:
+                cur = c.execute("UPDATE detections SET status=? WHERE id=?", (status, det_id))
+            return cur.rowcount > 0
+
+    # ------------------------------------------------------------ review queue
+    PENDING = "trigger = 'model' AND status = 'new'"     # manual / phone reports are already a human's call
+
+    def pending_queue(self, limit: int = 20, offset: int = 0) -> list[dict]:
+        with self.db.connect() as c:
+            rows = c.execute(f"SELECT * FROM detections WHERE {self.PENDING} "
+                             "ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?", (limit, offset)).fetchall()
+        return [row_to_dict(r) for r in rows]
+
+    def reviewed_model_rows(self, limit: int = 5000) -> list[dict]:
+        """Model detections an admin decided on (confirmed or rejected), oldest decision first."""
+        with self.db.connect() as c:
+            rows = c.execute("SELECT * FROM detections WHERE trigger = 'model' AND status IN ('confirmed', 'rejected') "
+                             "ORDER BY reviewed_at ASC, id ASC LIMIT ?", (limit,)).fetchall()
+        return [row_to_dict(r) for r in rows]
+
+    def count_pending(self) -> int:
+        with self.db.connect() as c:
+            return c.execute(f"SELECT COUNT(*) FROM detections WHERE {self.PENDING}").fetchone()[0]
 
     def delete(self, det_id: int) -> dict | None:
         det = self.get(det_id)

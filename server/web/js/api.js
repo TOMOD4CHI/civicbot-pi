@@ -1,17 +1,18 @@
 // Shared helpers for the map and the dashboard.
 const API = {
+  timeoutMs: 15000,   // a request that never answers must fail, not freeze the page
   async get(path) {
-    const r = await fetch(path, { cache: "no-store" });
-    if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+    const r = await timedFetch(path, { cache: "no-store" });
+    if (!r.ok) throw httpError(path, r.status);
     return r.json();
   },
   async patch(path, body) {
-    const r = await fetch(path, {
+    const r = await timedFetch(path, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+    if (!r.ok) throw httpError(path, r.status);
     return r.json();
   },
   detections: (q = {}) => API.get("/api/detections?" + new URLSearchParams(clean(q))),
@@ -19,7 +20,27 @@ const API = {
   stats: () => API.get("/api/stats"),
   telemetry: () => API.get("/api/telemetry/latest"),
   setStatus: (id, status) => API.patch(`/api/detections/${id}`, { status }),
+  reviewQueue: (q = {}) => API.get("/api/review/queue?" + new URLSearchParams(clean(q))),
 };
+
+async function timedFetch(path, init) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), API.timeoutMs);
+  try {
+    return await fetch(path, { ...init, signal: ctrl.signal });
+  } catch (e) {
+    if (e.name === "AbortError") throw new Error(`${path}: timed out after ${Math.round(API.timeoutMs / 1000)} s`);
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function httpError(path, status) {
+  const e = new Error(`${path}: HTTP ${status}`);
+  e.status = status;
+  return e;
+}
 
 function clean(obj) {
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== null && v !== undefined && v !== ""));
