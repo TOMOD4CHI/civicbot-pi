@@ -6,6 +6,7 @@ export type Settings = {
   carPort: number;
   showVideo: boolean;
   usePhoneGpsFallback: boolean;
+  showOverlay: boolean; // draw the detector's boxes on the live video (the car does the drawing)
 };
 
 const DEFAULTS: Settings = {
@@ -13,6 +14,7 @@ const DEFAULTS: Settings = {
   carPort: 8080,
   showVideo: true,
   usePhoneGpsFallback: true,
+  showOverlay: true,
 };
 
 const KEY = "potholepi.settings.v1";

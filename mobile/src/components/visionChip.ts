@@ -13,16 +13,19 @@ export type DetectorStatus = {
 
 export type Tone = "ok" | "warn" | "danger" | "muted";
 
+const withFps = (label: string, fps: number | undefined) =>
+  typeof fps === "number" && Number.isFinite(fps) && fps > 0 ? `${label} · ${fps.toFixed(1)} fps` : label;
+
 export function visionChip(d: DetectorStatus | undefined): { label: string; tone: Tone } | null {
   if (!d) return null; // older car software without detector details
   if (!d.active) return { label: "Vision off", tone: "muted" };
   switch (d.state) {
     case "clear":
-      return { label: "Vision OK", tone: "ok" };
+      return { label: withFps("Vision OK", d.fps), tone: "ok" };
     case "candidate":
-      return { label: "Possible pothole", tone: "warn" };
+      return { label: withFps("Possible pothole", d.fps), tone: "warn" };
     case "confirmed":
-      return { label: "Pothole confirmed", tone: "danger" };
+      return { label: withFps("Pothole confirmed", d.fps), tone: "danger" };
     case "error":
       return { label: d.reason?.startsWith("vision stalled") ? "Vision stalled" : "Vision error", tone: "danger" };
     default:

@@ -10,10 +10,12 @@ import { SendLocationButton, SendState, SpeedSelector, SPEEDS, StopButton } from
 import { Joystick } from "../components/Joystick";
 import { CarStatusBar } from "../components/StatusBar";
 import { Toast, ToastMessage } from "../components/Toast";
+import { VisionBanners } from "../components/VisionBanners";
 import { useCarControl } from "../hooks/useCarControl";
 import { useCarStatus } from "../hooks/useCarStatus";
 import { usePhoneLocation } from "../hooks/usePhoneLocation";
 import { usePhoneTracking } from "../hooks/usePhoneTracking";
+import { useOverlaySync, useVisionFeedback } from "../hooks/useVisionFeedback";
 import { useSettings } from "../settings/SettingsContext";
 import { colors, space } from "../theme";
 
@@ -26,6 +28,8 @@ export default function DriveScreen() {
 
   const control = useCarControl(host, port);
   const status = useCarStatus(host, port);
+  const feedback = useVisionFeedback(status);
+  useOverlaySync(host, port, settings.showOverlay, status);
   const getPhoneLocation = usePhoneLocation();
   // phone GPS feeds the car's live map marker when the car GPS has no fix
   usePhoneTracking(settings.usePhoneGpsFallback, control.sendPhoneLocation);
@@ -107,6 +111,7 @@ export default function DriveScreen() {
         }}
       />
       <CarStatusBar link={control.link} status={status} />
+      <VisionBanners confirmed={feedback.confirmed} limit={feedback.limit} />
       {landscape ? (
         <View style={styles.landscape}>
           <View style={{ flex: 1.4 }}>{camera}</View>

@@ -1,11 +1,12 @@
 // HTTP + WebSocket client for the car service running on the Raspberry Pi.
 
+import type { OverlayStatus } from "../components/visionFeedback";
 import type { DetectorStatus } from "../components/visionChip";
 
 export type CarStatus = {
   device_id: string;
   simulate: boolean;
-  drive: { left: number; right: number; moving: boolean; clients: number };
+  drive: { left: number; right: number; moving: boolean; clients: number; limit?: number; limit_reason?: string };
   gps: {
     fix: boolean;
     lat: number | null;
@@ -20,7 +21,18 @@ export type CarStatus = {
   camera: { source: string; ok: boolean; error: string | null };
   server: { url: string; reachable: boolean | null };
   detector: DetectorStatus;
+  overlay?: OverlayStatus; // missing on older car software
 };
+
+export async function setOverlay(host: string, port: number, enabled: boolean): Promise<OverlayStatus> {
+  const r = await fetchWithTimeout(`${carUrls(host, port).base}/api/vision/overlay`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
 
 export type ReportResult = {
   id: number;
