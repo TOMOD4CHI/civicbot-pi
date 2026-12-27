@@ -3,7 +3,7 @@ Vision endpoints: detector state, and session recording while driving (source D)
 
     GET  /api/vision                -> detector state, last decision, FPS, recording state, overlay (the car has one)
                                        and overlay_enabled (it is drawn now),
-                                       overlay on/off and the boxes currently drawn on the stream
+                                       and the boxes currently drawn on the stream
     POST /api/vision/overlay        {"enabled": true|false}   draw (or stop drawing) the boxes on the live stream;
                                        409 when the car has no overlay (no detector, or OVERLAY off in its config)
     POST /api/vision/record         {"domain": "mock|real|empty", "lighting": "...", "floor": "...", "notes": "..."}
