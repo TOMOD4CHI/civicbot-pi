@@ -27,6 +27,13 @@
       <div class="waiting" id="waiting">Loading…</div>
     </div>
 
+    <section id="dups" class="card dups" hidden>
+      <h2>Possible duplicates <small id="dups-count"></small></h2>
+      <p class="hint">Reports within a few metres of each other are probably the same pothole. Merge them so it counts once, or say they are different.</p>
+      <div id="dups-error" class="notice error" role="alert" hidden></div>
+      <div id="dups-list"></div>
+    </section>
+
     <div id="error" class="notice error" role="alert" hidden></div>
     <div id="empty" class="card empty-state" hidden>All caught up. Nothing is waiting for review.</div>
 
@@ -54,5 +61,6 @@
 
   <script src="/js/api.js"></script>
   <script src="/js/review.js"></script>
+  <script src="/js/duplicates.js"></script>
 </body>
 </html>

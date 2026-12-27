@@ -8,7 +8,7 @@
 
 The folder is wiped first. It holds 7 pending model detections (one with markup in the address, one without
 a photo, one whose photo file is missing), a manual report that must never be queued, and one confirmed model
-detection (the map popup check rejects it).
+detection (the map popup check rejects it), plus two groups of duplicate reports (ids 10-13).
 """
 import shutil
 import sys
@@ -59,4 +59,19 @@ add(6, "6.jpg", "Avenue 6")
 add(7, "7.jpg", "Avenue 7")
 repo.insert({"lat": 37.3, "lon": 9.8, "source": "phone_gps", "device_id": "phone", "trigger": "manual"}, created_at=t0)
 repo.set_status(add(8, None, "Already confirmed"), "confirmed")
+
+
+def add_confirmed(i, image, address, lat, **kw):
+    n = repo.insert({**base, "lat": lat, "lon": 9.87, **kw}, created_at=t0 + i)
+    repo.set_image(n, image)
+    repo.set_address(n, address, address, "Bizerte", "cache")
+    repo.set_status(n, "confirmed")
+    return n
+
+
+# two groups of reports of the same pothole, 2 m apart (ids 10-11 and 12-13): the first is merged, the second dismissed
+add_confirmed(10, "5.jpg", '<img src=x onerror="window.__xss2=1">', 37.4000)
+add_confirmed(11, "6.jpg", "Rue Pasteur", 37.4000 + 2 / 111195)
+add_confirmed(12, "7.jpg", "Avenue Bourguiba", 37.5000)
+add_confirmed(13, "1.jpg", "Avenue Bourguiba", 37.5000 + 2 / 111195)
 print(f"seeded {data}: {repo.count_pending()} pending")

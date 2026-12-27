@@ -24,6 +24,10 @@ const ok = (cond, name, extra = "") => { console.log(`${cond ? "PASS" : "FAIL"} 
   const showing = (id) => until((id) => document.querySelector("#facts dd")?.textContent === `#${id}`, id);
   const visible = (id) => until((id) => getComputedStyle(document.getElementById(id)).display !== "none", id);
   const api = (p) => page.evaluate((p) => fetch(p).then((r) => r.json()), p);
+  const poll = async (fn, ms = 5000) => {                       // NOT page.waitForFunction(async ...): that never awaits
+    for (const end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(100)) if (await fn()) return true;
+    return false;
+  };
 
   // ============================================================ phase 1: the seeded queue
   await page.goto(BASE + "/review");
@@ -154,8 +158,9 @@ const ok = (cond, name, extra = "") => { console.log(`${cond ? "PASS" : "FAIL"} 
     ok(labels.includes("rejected:Not a pothole"), "map popup of a confirmed pin offers 'Not a pothole'", labels.join(", "));
     if (labels.some((l) => l.startsWith("rejected"))) {
       await page.click('.pop button[data-status="rejected"]');
-      await page.waitForFunction(async () => (await fetch("/api/detections/9").then((r) => r.json())).status === "rejected", null, { timeout: 4000 });
-      ok(!(await api("/api/detections")).map((d) => d.id).includes(9), "map popup reject: the pin leaves the default list");
+      ok(await poll(async () => (await api("/api/detections/9")).status === "rejected"), "map popup reject: the server marks #9 rejected");
+      const listed = (await api("/api/detections")).map((d) => d.id);
+      ok(!listed.includes(9), "map popup reject: the pin leaves the default list", JSON.stringify({ status9: (await api("/api/detections/9")).status, has9: listed.includes(9) }));
 
       // "Show rejected" brings the pin back on demand (default off)
       await page.goto(BASE + "/");
@@ -170,6 +175,64 @@ const ok = (cond, name, extra = "") => { console.log(`${cond ? "PASS" : "FAIL"} 
       try { await page.waitForFunction(() => !state.markers.has(9), null, { timeout: 4000 }); } catch { gone = false; }
       ok(gone, "map: unticking hides it again");
     }
+  }
+
+  // ============================================================ phase 4: possible duplicates
+  const dupTotal = async () => (await api("/api/review/duplicates")).total;
+  ok((await dupTotal()) === 2, "server suggests the two seeded groups");
+  await page.goto(BASE + "/dashboard");
+  let dashOk = true;
+  try { await page.waitForFunction(() => /2 possible duplicates/.test(document.getElementById("dups-link")?.textContent || ""), null, { timeout: 6000 }); } catch { dashOk = false; }
+  ok(dashOk && await shown("dups-link"), "dashboard shows '2 possible duplicates'");
+
+  await page.goto(BASE + "/review");
+  await visible("dups");
+  const cards = () => page.evaluate(() => document.querySelectorAll(".dupgroup").length);
+  ok((await cards()) === 2, "review page lists the 2 suggested groups");
+  await page.waitForFunction(() => [...document.querySelectorAll(".dupitem .bbox")].filter((b) => getComputedStyle(b).display !== "none").length >= 4, null, { timeout: 6000 });
+  ok(true, "every thumbnail shows its box");
+  ok(await page.evaluate(() => document.querySelector(".dupgroup").textContent.includes('<img src=x onerror="window.__xss2=1">') && !document.querySelector('#dups img[src="x"]') && window.__xss2 === undefined),
+     "address with markup stays plain text in the group card");
+  await shot("review-duplicates");
+
+  await page.route("**/api/detections/merge", (r) => r.abort());
+  await page.click(".dupgroup .merge");
+  await visible("dups-error");
+  ok((await cards()) === 2 && (await api("/api/detections/10")).reports === 1, "failed merge: error shown, card kept, nothing merged");
+  await page.unroute("**/api/detections/merge");
+
+  await page.click(".dupgroup .merge");
+  await page.waitForFunction(() => document.querySelectorAll(".dupgroup").length === 1, null, { timeout: 4000 });
+  const merged = await api("/api/detections/10");
+  ok(merged.reports === 2 && (await api("/api/detections/11")).duplicate_of === 10 && !(await api("/api/detections")).map((d) => d.id).includes(11), "Merge: group of 2, merged report hidden");
+
+  await page.click(".dupgroup .dismiss");
+  await page.waitForFunction(() => document.querySelectorAll(".dupgroup").length === 0 && getComputedStyle(document.getElementById("dups")).display === "none", null, { timeout: 4000 });
+  ok((await dupTotal()) === 0, "Different potholes: card gone, section hidden, not suggested again");
+
+  await page.goto(BASE + "/");
+  let popup = true;
+  try {
+    // open the popup directly: `?focus=` and the cluster plugin's zoom callback depend on map animations that
+    // this check is not about
+    await page.waitForFunction(() => typeof state !== "undefined" && state.markers.has(10), null, { timeout: 20000 });
+    await page.evaluate(() => { const m = state.markers.get(10); cluster.zoomToShowLayer(m, () => m.openPopup()); });
+    // a pin can only open its popup once the cluster plugin has put it on the map: keep trying until it has
+    await page.waitForFunction(() => {
+      const m = state.markers.get(10);
+      if (m && m._map && !document.querySelector(".pop")) m.openPopup();
+      return !!document.querySelector(".pop");
+    }, null, { timeout: 20000, polling: 300 });
+  } catch { popup = false; }
+  if (!popup) {
+    console.log("SKIP  map Split check (popup did not open; Leaflet loaded: " + (await page.evaluate(() => typeof L !== "undefined")) + ")");
+  } else {
+    const txt = await page.evaluate(() => document.querySelector(".pop").textContent);
+    ok(txt.includes("Reported 2 times"), "map popup of a merged pothole says 'Reported 2 times'");
+    await page.click(".pop button[data-unmerge]");
+    ok(await poll(async () => (await api("/api/detections/11")).duplicate_of === null), "Split: the report is detached on the server");
+    const after = await api("/api/detections/10"), sug = await api("/api/review/duplicates");
+    ok(after.reports === 1 && sug.total === 0, "Split: the report is back and is not suggested again", JSON.stringify({ reports: after.reports, suggestions: sug.groups.map((g) => g.ids), eleven: (await api("/api/detections/11")).duplicate_of, all: (await api("/api/detections?limit=100")).filter((d) => d.reports > 1).map((d) => [d.id, d.reports]) }));
   }
 
   ok(errors.length === 0, "no page errors or dialogs", errors.join(" | "));

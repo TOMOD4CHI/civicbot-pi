@@ -60,11 +60,12 @@ function popupHtml(d) {
   rows.push(["Trigger", d.trigger === "model"
     ? `Model${d.confidence != null ? ` (${Math.round(d.confidence * 100)} %)` : ""}` : "Manual"]);
   if (d.distance_m != null) rows.push(["Seen at", `${Math.round(d.distance_m * 100)} cm ahead of the car`]);
+  if (d.reports > 1) rows.push(["Reports", `Reported ${d.reports} times · last ${fmt.ago(d.last_seen_at)}`]);
   rows.push(["Status", `<span class="badge ${d.status}">${d.status}</span>`]);
   const actions = ["new", "confirmed", "fixed", "rejected"]
     .filter((s) => s !== d.status)
     .map((s) => `<button class="btn${s === "fixed" ? " primary" : s === "rejected" ? " danger" : ""}" data-id="${d.id}" data-status="${s}">${s === "rejected" ? "Not a pothole" : `Mark ${s}`}</button>`)
-    .join("");
+    .join("") + (d.reports > 1 ? `<button class="btn" data-id="${d.id}" data-unmerge="1">Split group</button>` : "");
   return `<div class="pop">
     <h4>Pothole #${d.id}</h4>
     ${d.image_url ? `<a href="${d.image_url}" target="_blank" rel="noopener"><img src="${d.image_url}" alt="pothole #${d.id}"></a>` : ""}
@@ -74,6 +75,19 @@ function popupHtml(d) {
 }
 
 map.on("popupopen", (e) => {
+  e.popup.getElement().querySelectorAll("button[data-unmerge]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        await API.unmerge(b.dataset.id);
+      } catch (err) {
+        b.disabled = false;
+        console.error(err);
+        return;
+      }
+      map.closePopup();
+      refresh();
+    }));
   e.popup.getElement().querySelectorAll("button[data-status]").forEach((b) =>
     b.addEventListener("click", async () => {
       b.disabled = true;
