@@ -45,12 +45,14 @@ class DetectionRepository:
 
     def list(self, since: float | None = None, until: float | None = None,
              source: str | None = None, status: str | None = None,
-             limit: int = 5000, include_rejected: bool = False) -> list[dict]:
+             limit: int = 5000, include_rejected: bool = False, pending: bool = False) -> list[dict]:
         """Newest first. Rejected ("not a pothole") rows are hidden unless asked for, so the map, the
         statistics and the hotspots stay clean without each of them having to filter."""
         where, args = [], []
         if not include_rejected and status != "rejected":
             where.append("status != 'rejected'")
+        if pending:
+            where.append(self.PENDING)
         if since is not None:
             where.append("created_at >= ?"); args.append(since)
         if until is not None:

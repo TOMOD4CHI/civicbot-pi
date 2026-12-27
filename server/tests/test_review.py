@@ -155,3 +155,95 @@ def test_queue_paging_and_total_ignore_the_page(repo):
 
 def test_empty_queue(repo):
     assert repo.pending_queue() == [] and repo.count_pending() == 0
+
+
+# ------------------------------------------------------------------ stats
+def test_stats_ignore_rejected_rows(repo):
+    for i in range(3):
+        repo.set_address(repo.insert(model_det(37.0 + i * 1e-5, 9.0)), "1 Rue A", "Rue A", "Bizerte", "cache")
+    bad = repo.insert(model_det(37.0, 9.00001))
+    repo.set_address(bad, "1 Rue B", "Rue B", "Bizerte", "cache")
+    repo.set_status(bad, "rejected")
+    rows = repo.list(include_rejected=True)                 # the function must be right even when handed rejected rows
+    assert len(rows) == 4
+    st = compute_stats(rows, radius_m=15, warning_min=2, critical_min=3)
+    assert st["totals"]["total"] == 3 and st["totals"]["today"] == 3 and st["totals"]["open"] == 3
+    assert st["by_status"] == {"new": 3}
+    assert sum(st["by_hour"]) == 3 and sum(p["count"] for p in st["per_day"]) == 3
+    assert [r["road"] for r in st["top_roads"]] == ["Rue A"]
+
+
+def test_zone_made_only_of_rejected_rows_disappears(repo):
+    ids = [repo.insert(model_det(37.0, 9.0 + i * 1e-6)) for i in range(3)]
+    rows = lambda: repo.list(include_rejected=True)
+    assert compute_stats(rows(), 15, 2, 3)["totals"]["critical_zones"] == 1
+    for i in ids:
+        repo.set_status(i, "rejected")
+    st = compute_stats(rows(), 15, 2, 3)
+    assert st["totals"]["critical_zones"] == 0 and st["totals"]["warning_zones"] == 0 and st["totals"]["total"] == 0
+
+
+# ------------------------------------------------------------------ API
+def post(client, body):
+    r = client.post("/api/detections", json=body)
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def test_patch_rejected_returns_the_row_with_reviewed_at(client):
+    i = post(client, model_det())
+    r = client.patch(f"/api/detections/{i}", json={"status": "rejected"})
+    assert r.status_code == 200 and r.json()["status"] == "rejected" and r.json()["reviewed_at"] is not None
+    r = client.patch(f"/api/detections/{i}", json={"status": "new"})
+    assert r.json()["status"] == "new" and r.json()["reviewed_at"] is None
+
+
+def test_patch_errors(client):
+    i = post(client, model_det())
+    assert client.patch(f"/api/detections/{i}", json={"status": "maybe"}).status_code == 422
+    assert client.patch("/api/detections/9999", json={"status": "rejected"}).status_code == 404
+
+
+def test_rejected_leave_the_list_hotspots_and_stats(client):
+    ids = [post(client, model_det(37.0, 9.0)) for _ in range(3)]
+    assert len(client.get("/api/hotspots").json()) == 1
+    for i in ids:
+        client.patch(f"/api/detections/{i}", json={"status": "rejected"})
+    assert client.get("/api/detections").json() == []
+    assert client.get("/api/hotspots").json() == []
+    st = client.get("/api/stats").json()
+    assert st["totals"]["total"] == 0 and st["by_status"] == {}
+    assert [d["id"] for d in client.get("/api/detections?status=rejected").json()] == ids[::-1]
+
+
+def test_list_review_pending_filter(client):
+    a = post(client, model_det())
+    post(client, det(trigger="manual"))
+    c = post(client, model_det())
+    client.patch(f"/api/detections/{c}", json={"status": "confirmed"})
+    assert [d["id"] for d in client.get("/api/detections?review=pending").json()] == [a]
+    assert client.get("/api/detections?review=bogus").status_code == 422
+
+
+def test_queue_endpoint_shape_order_and_total(client):
+    first = post(client, model_det())
+    post(client, det(trigger="manual"))
+    second = post(client, model_det())
+    body = client.get("/api/review/queue").json()
+    assert body["total"] == 2 and [d["id"] for d in body["items"]] == [first, second]
+    assert body["items"][0]["bbox"] == [10, 20, 110, 90] and body["items"][0]["reviewed_at"] is None
+    client.patch(f"/api/detections/{first}", json={"status": "rejected"})
+    body = client.get("/api/review/queue").json()
+    assert body["total"] == 1 and [d["id"] for d in body["items"]] == [second]
+
+
+def test_queue_empty_and_paging(client):
+    assert client.get("/api/review/queue").json() == {"total": 0, "items": []}
+    ids = [post(client, model_det()) for _ in range(5)]
+    page = client.get("/api/review/queue?limit=2&offset=2").json()
+    assert page["total"] == 5 and [d["id"] for d in page["items"]] == ids[2:4]
+
+
+@pytest.mark.parametrize("q", ["limit=0", "limit=101", "offset=-1", "limit=abc"])
+def test_queue_bounds(client, q):
+    assert client.get(f"/api/review/queue?{q}").status_code == 422

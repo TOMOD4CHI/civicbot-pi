@@ -54,6 +54,11 @@ class DetectionOut(BaseModel):
     reviewed_at: float | None = None
 
 
+class ReviewQueue(BaseModel):
+    total: int                     # all pending, not just this page
+    items: list[DetectionOut]
+
+
 class StatusUpdate(BaseModel):
     status: Status
 

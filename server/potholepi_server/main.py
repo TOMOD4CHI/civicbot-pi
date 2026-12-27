@@ -20,7 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import analytics, detections, telemetry
+from .api import analytics, detections, review, telemetry
 from .config import Settings, settings as default_settings
 from .db import Database
 from .repositories.detections import DetectionRepository
@@ -56,7 +56,7 @@ def create_app(s: Settings | None = None, geocoder: GeocodingService | None = No
     app = FastAPI(title="Pothole Pi - server", version="1.0.0", lifespan=lifespan)
     app.state.ctx = ctx
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
-    for module in (detections, analytics, telemetry):
+    for module in (detections, review, analytics, telemetry):
         app.include_router(module.router)
 
     @app.get("/dashboard", include_in_schema=False)
