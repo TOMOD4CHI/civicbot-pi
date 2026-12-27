@@ -254,3 +254,19 @@ def test_review_page_and_its_assets_are_served(client):
     assert page.status_code == 200 and "text/html" in page.headers["content-type"]
     assert "/js/review.js" in page.text
     assert client.get("/js/review.js").status_code == 200
+
+
+def test_rejecting_confirmed_or_fixed_detections_removes_them_everywhere(client):
+    """Edge case 8: a wrong pin can be rejected after it was already confirmed or fixed."""
+    ids = [post(client, model_det(37.0, 9.0 + i * 1e-6)) for i in range(3)]
+    client.patch(f"/api/detections/{ids[0]}", json={"status": "confirmed"})
+    client.patch(f"/api/detections/{ids[1]}", json={"status": "confirmed"})
+    client.patch(f"/api/detections/{ids[2]}", json={"status": "fixed"})
+    assert client.get("/api/stats").json()["totals"]["total"] == 3
+    assert len(client.get("/api/hotspots?include_fixed=true").json()) == 1
+    for i in ids:
+        assert client.patch(f"/api/detections/{i}", json={"status": "rejected"}).json()["status"] == "rejected"
+    st = client.get("/api/stats").json()
+    assert st["totals"]["total"] == 0 and st["by_status"] == {} and st["totals"]["confirmed"] == 0 and st["totals"]["fixed"] == 0
+    assert client.get("/api/hotspots?include_fixed=true").json() == []
+    assert client.get("/api/detections").json() == []

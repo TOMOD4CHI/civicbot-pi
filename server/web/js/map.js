@@ -61,9 +61,9 @@ function popupHtml(d) {
     ? `Model${d.confidence != null ? ` (${Math.round(d.confidence * 100)} %)` : ""}` : "Manual"]);
   if (d.distance_m != null) rows.push(["Seen at", `${Math.round(d.distance_m * 100)} cm ahead of the car`]);
   rows.push(["Status", `<span class="badge ${d.status}">${d.status}</span>`]);
-  const actions = ["new", "confirmed", "fixed"]
+  const actions = ["new", "confirmed", "fixed", "rejected"]
     .filter((s) => s !== d.status)
-    .map((s) => `<button class="btn${s === "fixed" ? " primary" : ""}" data-id="${d.id}" data-status="${s}">Mark ${s}</button>`)
+    .map((s) => `<button class="btn${s === "fixed" ? " primary" : s === "rejected" ? " danger" : ""}" data-id="${d.id}" data-status="${s}">${s === "rejected" ? "Not a pothole" : `Mark ${s}`}</button>`)
     .join("");
   return `<div class="pop">
     <h4>Pothole #${d.id}</h4>
@@ -77,7 +77,13 @@ map.on("popupopen", (e) => {
   e.popup.getElement().querySelectorAll("button[data-status]").forEach((b) =>
     b.addEventListener("click", async () => {
       b.disabled = true;
-      await API.setStatus(b.dataset.id, b.dataset.status);
+      try {
+        await API.setStatus(b.dataset.id, b.dataset.status);
+      } catch (err) {
+        b.disabled = false;                                     // let the admin try again
+        console.error(err);
+        return;
+      }
       map.closePopup();
       refresh();
     }));

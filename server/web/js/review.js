@@ -3,7 +3,8 @@
 const $ = (id) => document.getElementById(id);
 
 const PAGE = 20;
-const state = { items: [], total: 0, busy: false, last: null, toastTimer: null };
+// version counts local changes (decide / undo): an older queue answer must never overwrite a newer state
+const state = { items: [], total: 0, busy: false, last: null, toastTimer: null, version: 0 };
 
 /** Position of a full-frame pixel box on the image, as CSS percentages (bbox is x1,y1,x2,y2 in image pixels). */
 function boxStyle(bbox, w, h) {
@@ -39,7 +40,13 @@ function render() {
   const item = state.items[0];
   $("empty").hidden = !!item;
   $("review").hidden = !item;
-  if (!item) return;
+  if (!item) {
+    // nothing on the page: either truly done, or more are waiting and could not be loaded (yet)
+    $("empty").textContent = state.total > 0
+      ? "More detections are waiting. Loading them…"
+      : "All caught up. Nothing is waiting for review.";
+    return;
+  }
 
   const dl = $("facts");
   dl.textContent = "";
@@ -77,7 +84,9 @@ function render() {
 }
 
 async function load() {
+  const version = state.version;
   const r = await API.reviewQueue({ limit: PAGE });
+  if (version !== state.version) return;                         // a decision or undo happened meanwhile
   state.items = r.items;
   state.total = r.total;
   showError("");
@@ -108,17 +117,25 @@ async function decide(status) {
     try {
       await API.setStatus(item.id, status);
     } catch (e) {
-      if (e.status !== 404) throw e;                            // 404: deleted meanwhile, just move on
+      if (e.status !== 404) {                                   // 404: deleted meanwhile, just move on
+        showError(`Could not save the decision (${e.message}). Nothing was changed; try again.`);
+        return;
+      }
     }
+    state.version++;
     state.items.shift();
     state.total = Math.max(0, state.total - 1);
     state.last = { item, status };
     showToast(status === "confirmed" ? `#${item.id} confirmed` : `#${item.id} marked as not a pothole`);
-    render();
-    if (state.items.length < 3 && state.total > state.items.length) await load();   // top the queue up
     showError("");
-  } catch (e) {
-    showError(`Could not save the decision (${e.message}). Nothing was changed; try again.`);
+    render();
+    if (state.items.length < 3 && state.total > state.items.length) {   // top the queue up
+      try {
+        await load();
+      } catch (e) {                                             // the decision above IS saved; only the refill failed
+        showError(`Saved. Could not load more cards (${e.message}); it will retry on the next decision.`);
+      }
+    }
   } finally {
     setBusy(false);
   }
@@ -130,6 +147,7 @@ async function undo() {
   setBusy(true);
   try {
     await API.setStatus(last.item.id, "new");
+    state.version++;
     state.items = [last.item, ...state.items.filter((i) => i.id !== last.item.id)];
     state.total += 1;
     state.last = null;
