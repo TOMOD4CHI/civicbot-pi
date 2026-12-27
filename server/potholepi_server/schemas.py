@@ -52,6 +52,9 @@ class DetectionOut(BaseModel):
     address_source: str | None
     status: str
     reviewed_at: float | None = None
+    duplicate_of: int | None = None      # set on a report merged into another (its primary)
+    reports: int = 1                     # size of the group this detection is the primary of (1 = alone)
+    last_seen_at: float | None = None    # latest report in the group
 
 
 class LabelledDetection(BaseModel):
