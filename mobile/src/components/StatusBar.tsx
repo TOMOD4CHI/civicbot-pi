@@ -2,9 +2,12 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { CarStatus } from "../api/carClient";
 import { LinkState } from "../hooks/useCarControl";
+import { Tone, visionChip } from "./visionChip";
 import { colors, radius } from "../theme";
 
 type Chip = { label: string; color: string };
+
+const toneColor: Record<Tone, string> = { ok: colors.ok, warn: colors.warn, danger: colors.danger, muted: colors.muted };
 
 export function CarStatusBar({ link, status }: { link: LinkState; status: CarStatus | null }) {
   const chips: Chip[] = [
@@ -26,6 +29,8 @@ export function CarStatusBar({ link, status }: { link: LinkState; status: CarSta
         ? { label: "Server OK", color: colors.ok }
         : { label: "Server unreachable", color: colors.danger },
     );
+    const vision = visionChip(status.detector);
+    if (vision) chips.push({ label: vision.label, color: toneColor[vision.tone] });
     if (status.simulate) chips.push({ label: "Simulation", color: colors.info });
   }
 

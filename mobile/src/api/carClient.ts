@@ -1,5 +1,7 @@
 // HTTP + WebSocket client for the car service running on the Raspberry Pi.
 
+import type { DetectorStatus } from "../components/visionChip";
+
 export type CarStatus = {
   device_id: string;
   simulate: boolean;
@@ -17,7 +19,7 @@ export type CarStatus = {
   };
   camera: { source: string; ok: boolean; error: string | null };
   server: { url: string; reachable: boolean | null };
-  detector: { name: string; active: boolean; reports: number };
+  detector: DetectorStatus;
 };
 
 export type ReportResult = {
