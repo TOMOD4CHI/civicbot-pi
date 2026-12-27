@@ -94,8 +94,8 @@ moteurs L298N, avec un récepteur GPS GY-NEO6MV2 et une caméra Raspberry Pi Cam
 enregistre les signalements, retrouve l'adresse de chacun et les affiche. Une application pour téléphone conduit la
 voiture avec un joystick et montre la vidéo en direct.
 
-La section~\ref{sec:architecture} décrit l'organisation des trois programmes et leurs échanges. La
-section~\ref{sec:calibration} énumère ce qu'il a fallu mesurer sur la voiture réelle avant qu'un résultat de vision ait
+La section~\ref{sec:architecture} décrit l'organisation des trois programmes, et la section~\ref{sec:comm} détaille
+leurs échanges. La section~\ref{sec:calibration} énumère ce qu'il a fallu mesurer sur la voiture réelle avant qu'un résultat de vision ait
 un sens. La section~\ref{sec:yolo} est le cœur du travail : le détecteur, les règles qui transforment les détections en
 décisions de conduite et les preuves sur de vraies photographies. Les sections~\ref{sec:server} et~\ref{sec:app}
 couvrent le serveur et l'application pour téléphone, y compris trois fonctions ajoutées en fin de projet : la file de
@@ -209,6 +209,106 @@ GPS & VCC, GND & 5 V, GND & 4, 9 \\
 \bottomrule
 \end{tabular}
 \end{table}
+
+%==============================================================================================================
+\section{Couche de communication}\label{sec:comm}
+
+\subsection{Liaisons et protocoles}
+
+Tout le trafic passe par HTTP ou WebSocket sur le réseau local, avec des corps JSON sauf pour la vidéo et les
+photographies. Le tableau~\ref{tab:links} énumère les cinq liaisons. Le téléphone ne parle jamais au serveur : il
+s'adresse à la voiture, et la voiture transmet ce dont le serveur a besoin. Cela garde la tâche du téléphone petite et
+confie à la voiture, le composant qui doit rester correct, la maîtrise de ce qui est enregistré. La documentation des
+services est générée par FastAPI à l'adresse \texttt{/docs} sur les deux machines, et les points d'accès utilisés ici
+sont aussi listés dans le fichier \texttt{docs/api.md} du dépôt.
+
+\begin{table}[t]
+\centering
+\caption{Les liaisons de communication, avec sens, cadence et contenu.}
+\label{tab:links}
+\small
+\begin{tabular}{p{2.3cm}p{3.1cm}p{1.9cm}p{2.0cm}p{4.3cm}}
+\toprule
+Liaison & Transport & Sens & Cadence & Contenu \\
+\midrule
+Commande & WebSocket \texttt{/ws/control} & téléphone vers voiture & 10 Hz tant que le joystick est tenu & commande des roues, arrêt, ping, position du téléphone \\
+Vidéo & HTTP, MJPEG \texttt{/stream.mjpg} & voiture vers téléphone & continue & images JPEG avec l'incrustation \\
+État & HTTP GET \texttt{/api/status} & téléphone vers voiture & toutes les 2 s, délai 4 s & conduite, GPS, caméra, détecteur, état de l'incrustation \\
+Signalement & HTTP POST \texttt{/api/detections} & voiture vers serveur & une fois par événement, délai 5 s & position, déclencheur, confiance, boîte, photographie \\
+Télémétrie & HTTP POST \texttt{/api/telemetry} & voiture vers serveur & toutes les 2 s & position en direct, gardée en mémoire seulement \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La recherche d'adresse est une sixième liaison, du serveur vers les géocodeurs publics, décrite à la
+section~\ref{sec:architecture}. Elle est limitée à une requête toutes les 1,1 secondes et s'exécute après l'enregistrement
+de la détection : une recherche qui échoue ne fait donc jamais perdre un signalement.
+
+\subsection{Messages}
+
+Le canal de commande porte un seul message JSON à la fois, et chaque message reçoit un accusé de réception ou une erreur.
+L'extrait~\ref{lst:messages} montre les trois messages les plus importants. Un message de conduite contient la vitesse de
+chaque roue entre $-1$ et $1$, un message d'arrêt arrête la voiture immédiatement, et un message de position du téléphone
+donne à la voiture une position de secours qui expire après dix secondes et n'alimente jamais le chien de garde. Un
+signalement envoyé au serveur porte la position et sa source, le déclencheur (\texttt{manual} ou \texttt{model}), la
+confiance et la boîte du modèle quand le déclencheur est le modèle, et la photographie encodée en base64. La réponse
+d'état est un objet unique que l'application lit en entier toutes les deux secondes. Elle contient l'état de la conduite
+avec la limite de vision en cours et sa raison, le point GPS et le nombre de satellites, l'état du détecteur, son action,
+sa cadence et son compteur de signalements, et si l'incrustation est disponible et active.
+
+\begin{lstlisting}[language={},caption={Les principaux messages (documentés dans \texttt{docs/api.md}). Les deux premiers passent par le socket de commande et le troisième est envoyé par la voiture au serveur.},label={lst:messages}]
+{"type": "drive", "left": 0.5, "right": 0.5}
+{"type": "phone_location", "lat": 37.27, "lon": 9.87, "accuracy": 8}
+{"lat": 37.2744, "lon": 9.8739, "source": "car_gps", "trigger": "model",
+ "confidence": 0.82, "bbox": [x1, y1, x2, y2], "captured_at": "2026-11-20T16:40:09+00:00",
+ "image_b64": "<JPEG, base64>"}
+\end{lstlisting}
+
+\subsection{Comportement en cas de panne d'une liaison}
+
+Chaque liaison a un résultat défini quand elle tombe en panne, résumé au tableau~\ref{tab:failures}. La liaison de commande
+a la règle la plus stricte, car une commande perdue peut laisser la voiture en mouvement : un silence de 0,5 seconde, ou un
+socket fermé, arrête les moteurs sur la voiture, quoi que fasse le téléphone. La liaison d'état échoue en douceur.
+L'application traite un dépassement de délai comme une voiture injoignable, efface toute bannière de confirmation et
+garde le compteur de signalements qu'elle avait, afin qu'un nid-de-poule confirmé pendant une interrogation manquée soit
+encore annoncé ensuite. La même liaison demande une protection par numéro de séquence, expliquée à la
+section~\ref{sec:app}, car avec un délai de quatre secondes et une période de deux secondes, deux requêtes peuvent être en
+cours en même temps.
+
+\begin{table}[t]
+\centering
+\caption{Ce que fait chaque panne.}
+\label{tab:failures}
+\small
+\begin{tabular}{p{4.6cm}p{9.2cm}}
+\toprule
+Panne & Résultat \\
+\midrule
+Aucune commande depuis 0,5 s, ou socket fermé & la voiture s'arrête (chien de garde) \\
+La requête d'état dépasse 4 s & l'application montre la voiture comme injoignable et retire la bannière de confirmation \\
+Les réponses d'état arrivent dans le désordre & seule une réponse plus récente que la dernière appliquée est utilisée \\
+Point GPS de la voiture vieux de plus de 5 s & la position du téléphone est utilisée ; sans aucune des deux, un signalement manuel est refusé avec le statut 422 \\
+Position du téléphone vieille de plus de 10 s & ignorée \\
+Serveur injoignable pendant un signalement manuel & la voiture répond à l'application avec le statut 502 après 5 s \\
+Serveur injoignable pendant un signalement automatique & un avertissement est consigné ; le signalement n'est ni retenté ni mis en file \\
+La recherche d'adresse échoue & la détection est enregistrée sans adresse \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La ligne du signalement automatique du tableau~\ref{tab:failures} montre une faiblesse. Un nid-de-poule confirmé pendant que le serveur
+est injoignable est signalé une fois puis perdu, parce que la voiture ne réessaie pas et ne garde pas de file de
+signalements non envoyés. Pour une voiture qui roule en Wi-Fi en limite de portée, c'est la première chose à corriger, et
+cela peut se faire sans modifier le serveur.
+
+\subsection{Limites de la couche de communication}
+
+Aucune latence ni aucune perte de paquets n'a été mesurée sur ces liaisons : le rapport ne donne donc ni le délai entre un
+mouvement du joystick et une roue qui tourne, ni celui entre un nid-de-poule confirmé et son apparition sur la carte. Tout
+le trafic est du HTTP non chiffré sur un réseau local de confiance, et ni le socket de commande ni les points d'écriture du
+serveur n'exigent d'identifiant : toute personne sur le réseau peut conduire la voiture ou envoyer une détection. Un
+contrôle par secret partagé a été conçu mais ne fait pas partie du système livré, ce qui est acceptable pour une
+démonstration dans un réseau fermé et ne l'est pour aucun autre cadre.
 
 %==============================================================================================================
 \section{Étalonnage et mesures sur la voiture réelle}\label{sec:calibration}
