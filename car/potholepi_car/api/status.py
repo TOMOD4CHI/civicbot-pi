@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Request
 
+from .vision import overlay_state
+
 router = APIRouter()
 
 
@@ -18,6 +20,7 @@ def status(request: Request):
         "server": {"url": rt.settings.SERVER_URL, "reachable": rt.telemetry.server_ok},
         "detector": {"name": rt.detector.name, "active": rt.detection.active,
                      "reports": rt.detection.reports, **rt.detection.last},
+        "overlay": overlay_state(rt),
     }
 
 
