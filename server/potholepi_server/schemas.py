@@ -67,6 +67,23 @@ class LabelledDetection(BaseModel):
     reviewed_at: float | None
 
 
+class MergeIn(BaseModel):
+    ids: list[int]
+
+
+class DuplicateGroup(BaseModel):
+    ids: list[int]                       # oldest first; the oldest becomes the primary if merged
+    lat: float                           # centre of the group
+    lon: float
+    spread_m: float                      # farthest report from the centre
+    items: list[DetectionOut]
+
+
+class DuplicateList(BaseModel):
+    total: int
+    groups: list[DuplicateGroup]
+
+
 class ReviewQueue(BaseModel):
     total: int                     # all pending, not just this page
     items: list[DetectionOut]

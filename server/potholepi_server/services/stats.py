@@ -16,7 +16,8 @@ def compute_stats(detections: list[dict], radius_m: float, warning_min: int,
                   critical_min: int, now: float | None = None, days: int = 30) -> dict:
     now = now or time.time()
     today = _day(now)
-    detections = [d for d in detections if d["status"] != "rejected"]      # "not a pothole" counts nowhere
+    # "not a pothole" counts nowhere, and a report merged into another is the same pothole, not a new one
+    detections = [d for d in detections if d["status"] != "rejected" and d.get("duplicate_of") is None]
     open_dets = [d for d in detections if d["status"] != "fixed"]
     zones = compute_hotspots(open_dets, radius_m, warning_min, critical_min)
 

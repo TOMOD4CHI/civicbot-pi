@@ -1,5 +1,6 @@
 """Duplicate reports: merged rows are hidden, reports / last_seen_at, merge / unmerge / dismiss, API, stats."""
 import sqlite3
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -299,3 +300,216 @@ def test_deleting_a_merged_report_leaves_the_group(repo):
     repo.merge([a, b, c])
     repo.delete(c)
     assert repo.get(a)["reports"] == 2
+
+
+# ------------------------------------------------------------------ stats
+def test_stats_count_a_merged_group_once(repo):
+    for i in range(3):
+        repo.insert(det(37.0 + i * 1e-6, 9.0), created_at=time.time() - 10 + i)
+    rows = repo.list(include_merged=True)
+    assert compute_stats(rows, 15, 3, 5)["totals"]["warning_zones"] == 1
+    repo.merge([r["id"] for r in rows])
+    st = compute_stats(repo.list(include_merged=True), 15, 3, 5)        # even when handed the merged rows too
+    assert st["totals"]["total"] == 1 and st["totals"]["warning_zones"] == 0 and st["by_status"] == {"new": 1}
+    assert sum(st["by_hour"]) == 1 and sum(p["count"] for p in st["per_day"]) == 1
+
+
+# ------------------------------------------------------------------ API helpers
+M_PER_DEG = 111_194.9
+
+
+def post(client, **kw):
+    north = kw.pop("north_m", 0.0)
+    r = client.post("/api/detections", json=det(37.0 + north / M_PER_DEG, 9.0, **kw))
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def merge(client, ids):
+    return client.post("/api/detections/merge", json={"ids": ids})
+
+
+# ------------------------------------------------------------------ API: merge
+def test_merge_returns_the_primary_with_its_group(client):
+    a, b, c = post(client), post(client, north_m=2), post(client, north_m=4)
+    r = merge(client, [c, a, b])
+    assert r.status_code == 200
+    body = r.json()
+    assert body["id"] == a and body["reports"] == 3 and body["duplicate_of"] is None and body["last_seen_at"] >= body["created_at"]
+    assert client.get(f"/api/detections/{b}").json()["duplicate_of"] == a
+    assert [d["id"] for d in client.get("/api/detections").json()] == [a]
+
+
+@pytest.mark.parametrize("ids", [[], [1], [1, 1]])
+def test_merge_needs_two_distinct_ids_422(client, ids):
+    post(client)
+    assert merge(client, ids).status_code == 422
+
+
+def test_merge_bad_body_422(client):
+    assert client.post("/api/detections/merge", json={"ids": "1,2"}).status_code == 422
+    assert client.post("/api/detections/merge", json={}).status_code == 422
+
+
+def test_merge_unknown_id_404_and_nothing_changes(client):
+    a, b = post(client), post(client)
+    assert merge(client, [a, b, 999]).status_code == 404
+    assert client.get(f"/api/detections/{b}").json()["duplicate_of"] is None
+
+
+@pytest.mark.parametrize("status", ["rejected", "fixed"])
+def test_merge_with_a_rejected_or_fixed_report_409(client, status):
+    a, b = post(client), post(client)
+    client.patch(f"/api/detections/{b}", json={"status": status})
+    assert merge(client, [a, b]).status_code == 409
+    assert client.get(f"/api/detections/{a}").json()["reports"] == 1
+
+
+def test_merge_is_idempotent(client):
+    a, b = post(client), post(client, north_m=2)
+    assert merge(client, [a, b]).status_code == 200
+    again = merge(client, [b, a])
+    assert again.status_code == 200 and again.json()["id"] == a and again.json()["reports"] == 2
+
+
+# ------------------------------------------------------------------ API: unmerge
+def test_unmerge_a_report_and_a_primary(client):
+    a, b, c = post(client), post(client, north_m=2), post(client, north_m=4)
+    merge(client, [a, b, c])
+    r = client.post(f"/api/detections/{c}/unmerge")
+    assert r.status_code == 200 and r.json()["duplicate_of"] is None and r.json()["id"] == c
+    assert client.get(f"/api/detections/{a}").json()["reports"] == 2
+    r = client.post(f"/api/detections/{a}/unmerge")
+    assert r.status_code == 200 and r.json()["reports"] == 1
+    assert client.get(f"/api/detections/{b}").json()["duplicate_of"] is None
+
+
+def test_unmerge_standalone_200_and_unknown_404(client):
+    a = post(client)
+    assert client.post(f"/api/detections/{a}/unmerge").status_code == 200
+    assert client.post("/api/detections/999/unmerge").status_code == 404
+
+
+# ------------------------------------------------------------------ API: merged groups in lists, zones, stats
+def test_three_reports_of_one_pothole_are_one_pothole_everywhere(client):
+    ids = [post(client, north_m=i) for i in range(3)]
+    assert len(client.get("/api/hotspots").json()) == 1                      # three reports = a warning zone
+    merge(client, ids)
+    assert client.get("/api/hotspots").json() == []
+    st = client.get("/api/stats").json()
+    assert st["totals"]["total"] == 1 and st["by_status"] == {"new": 1}
+    assert client.get("/api/review/queue").json()["total"] == 1
+    client.post(f"/api/detections/{ids[0]}/unmerge")
+    assert len(client.get("/api/hotspots").json()) == 1 and client.get("/api/stats").json()["totals"]["total"] == 3
+
+
+def test_rejecting_the_primary_hides_the_group_and_undo_brings_it_back(client):
+    a, b = post(client), post(client, north_m=2)
+    merge(client, [a, b])
+    client.patch(f"/api/detections/{a}", json={"status": "rejected"})
+    assert client.get("/api/detections").json() == [] and client.get("/api/stats").json()["totals"]["total"] == 0
+    client.patch(f"/api/detections/{a}", json={"status": "new"})
+    assert [d["id"] for d in client.get("/api/detections").json()] == [a]
+    assert client.get("/api/stats").json()["totals"]["total"] == 1
+
+
+def test_deleting_a_primary_through_the_api_frees_its_reports(client):
+    a, b = post(client), post(client, north_m=2)
+    merge(client, [a, b])
+    assert client.delete(f"/api/detections/{a}").status_code == 204
+    assert [d["id"] for d in client.get("/api/detections").json()] == [b]
+
+
+# ------------------------------------------------------------------ API: suggestions
+def groups(client, q=""):
+    r = client.get(f"/api/review/duplicates{q}")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_no_suggestions(client):
+    assert groups(client) == {"total": 0, "groups": []}
+    post(client)
+    assert groups(client)["total"] == 0
+
+
+def test_close_reports_are_suggested_far_ones_are_not(client):
+    a, b = post(client), post(client, north_m=3)
+    post(client, north_m=60)
+    body = groups(client)
+    assert body["total"] == 1
+    g = body["groups"][0]
+    assert g["ids"] == [a, b] and [i["id"] for i in g["items"]] == [a, b]
+    assert 36.99 < g["lat"] < 37.01 and 0 < g["spread_m"] < 3 and g["items"][0]["bbox"] == [10, 20, 110, 90]
+
+
+def test_rejected_and_fixed_reports_are_left_out_of_suggestions(client):
+    a, b, c, d = post(client), post(client, north_m=1), post(client, north_m=2), post(client, north_m=3)
+    client.patch(f"/api/detections/{b}", json={"status": "rejected"})
+    client.patch(f"/api/detections/{c}", json={"status": "fixed"})
+    body = groups(client)
+    assert body["total"] == 1 and body["groups"][0]["ids"] == [a, d]
+
+
+def test_manual_reports_with_a_good_position_are_suggested_but_poor_accuracy_is_not(client):
+    car = post(client)
+    good = post(client, north_m=2, trigger="manual", source="phone_gps", accuracy_m=5)
+    post(client, north_m=1, trigger="manual", source="phone_gps", accuracy_m=40)
+    assert groups(client)["groups"][0]["ids"] == [car, good]
+
+
+def test_a_merged_group_is_not_suggested_again(client):
+    a, b = post(client), post(client, north_m=2)
+    assert groups(client)["total"] == 1
+    merge(client, [a, b])
+    assert groups(client)["total"] == 0
+
+
+def test_a_new_report_near_a_merged_group_is_suggested_for_it(client):
+    a, b = post(client), post(client, north_m=2)
+    merge(client, [a, b])
+    c = post(client, north_m=1)
+    g = groups(client)["groups"][0]
+    assert g["ids"] == [a, c] and g["items"][0]["reports"] == 2
+
+
+def test_dismiss_hides_the_suggestion_and_a_new_report_can_start_another(client):
+    a, b = post(client), post(client, north_m=2)
+    assert client.post("/api/review/duplicates/dismiss", json={"ids": [a, b]}).status_code == 204
+    assert client.post("/api/review/duplicates/dismiss", json={"ids": [a, b]}).status_code == 204      # idempotent
+    assert groups(client)["total"] == 0
+    c = post(client, north_m=1)
+    g = groups(client)["groups"]
+    assert len(g) == 1 and c in g[0]["ids"] and not {a, b} <= set(g[0]["ids"])
+
+
+def test_dismiss_unknown_id_404_and_bad_body_422(client):
+    a = post(client)
+    assert client.post("/api/review/duplicates/dismiss", json={"ids": [a, 999]}).status_code == 404
+    assert client.post("/api/review/duplicates/dismiss", json={"ids": "x"}).status_code == 422
+
+
+def test_split_does_not_bring_the_same_suggestion_back(client):
+    a, b = post(client), post(client, north_m=2)
+    merge(client, [a, b])
+    client.post(f"/api/detections/{b}/unmerge")
+    assert groups(client)["total"] == 0
+
+
+def test_suggestions_paging_and_bounds(client):
+    for k in range(3):                                                       # three pairs, far from each other
+        post(client, north_m=100 * k)
+        post(client, north_m=100 * k + 2)
+    assert groups(client)["total"] == 3
+    page = groups(client, "?limit=1&offset=1")
+    assert page["total"] == 3 and len(page["groups"]) == 1
+    for q in ("limit=0", "limit=101", "offset=-1"):
+        assert client.get(f"/api/review/duplicates?{q}").status_code == 422
+
+
+def test_the_radius_is_a_setting(tmp_path):
+    s = Settings(DATA_DIR=str(tmp_path), GEOCODE_ENABLED=False, DUPLICATE_RADIUS_M=1.0)
+    with TestClient(create_app(s)) as c:
+        post(c)
+        post(c, north_m=3)
+        assert groups(c)["total"] == 0

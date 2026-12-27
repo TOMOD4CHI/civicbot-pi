@@ -213,6 +213,14 @@ class DetectionRepository:
         c.executemany("INSERT OR IGNORE INTO merge_dismissed (a, b, created_at) VALUES (?, ?, ?)",
                       [(min(a, b), max(a, b), now) for a, b in pairs])
 
+    def suggestion_candidates(self, limit: int = 5000) -> list[dict]:
+        """Reports that may be suggested as duplicates: not merged, not rejected, not fixed (a new report near a
+        fixed pothole is more likely a failed repair). Newest first, like the list endpoint."""
+        with self.db.connect() as c:
+            rows = c.execute(f"{self.SELECT} WHERE duplicate_of IS NULL AND status IN ('new', 'confirmed') "
+                             "ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+        return [row_to_dict(r) for r in rows]
+
     def dismissed_pairs(self) -> set[tuple[int, int]]:
         with self.db.connect() as c:
             return {(r["a"], r["b"]) for r in c.execute("SELECT a, b FROM merge_dismissed")}

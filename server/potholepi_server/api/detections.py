@@ -8,7 +8,8 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from ..schemas import DetectionIn, DetectionOut, StatusUpdate
+from ..repositories.detections import MergeConflict, TooFewIds, UnknownDetection
+from ..schemas import DetectionIn, DetectionOut, MergeIn, StatusUpdate
 
 router = APIRouter(prefix="/api/detections", tags=["detections"])
 
@@ -71,3 +72,29 @@ def delete_detection(det_id: int, request: Request):
         raise HTTPException(404, "detection not found")
     if det["image_url"]:
         (ctx.settings.images_dir / det["image_url"].rsplit("/", 1)[-1]).unlink(missing_ok=True)
+
+
+@router.post("/merge", response_model=DetectionOut)
+def merge(body: MergeIn, request: Request):
+    """Merge reports of the same pothole. The oldest becomes the primary; the others are hidden behind it."""
+    repo = request.app.state.ctx.repo
+    try:
+        primary = repo.merge(body.ids)
+    except TooFewIds as e:
+        raise HTTPException(422, str(e))
+    except UnknownDetection as e:
+        raise HTTPException(404, str(e))
+    except MergeConflict as e:
+        raise HTTPException(409, str(e))
+    return repo.get(primary)
+
+
+@router.post("/{det_id}/unmerge", response_model=DetectionOut)
+def unmerge(det_id: int, request: Request):
+    """Split a wrong merge: a merged report leaves its group; a primary dissolves it. No-op on a standalone report."""
+    repo = request.app.state.ctx.repo
+    try:
+        repo.unmerge(det_id)
+    except UnknownDetection:
+        raise HTTPException(404, "detection not found")
+    return repo.get(det_id)
