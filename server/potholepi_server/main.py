@@ -63,6 +63,10 @@ def create_app(s: Settings | None = None, geocoder: GeocodingService | None = No
     def dashboard():
         return FileResponse(WEB_DIR / "dashboard.html")
 
+    @app.get("/review", include_in_schema=False)
+    def review_page():
+        return FileResponse(WEB_DIR / "review.html")
+
     app.mount("/images", StaticFiles(directory=s.images_dir), name="images")
     app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
     return app

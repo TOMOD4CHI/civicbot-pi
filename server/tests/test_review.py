@@ -247,3 +247,10 @@ def test_queue_empty_and_paging(client):
 @pytest.mark.parametrize("q", ["limit=0", "limit=101", "offset=-1", "limit=abc"])
 def test_queue_bounds(client, q):
     assert client.get(f"/api/review/queue?{q}").status_code == 422
+
+
+def test_review_page_and_its_assets_are_served(client):
+    page = client.get("/review")
+    assert page.status_code == 200 and "text/html" in page.headers["content-type"]
+    assert "/js/review.js" in page.text
+    assert client.get("/js/review.js").status_code == 200

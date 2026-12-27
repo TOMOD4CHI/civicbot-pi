@@ -2,7 +2,7 @@
 const API = {
   async get(path) {
     const r = await fetch(path, { cache: "no-store" });
-    if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+    if (!r.ok) throw httpError(path, r.status);
     return r.json();
   },
   async patch(path, body) {
@@ -11,7 +11,7 @@ const API = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+    if (!r.ok) throw httpError(path, r.status);
     return r.json();
   },
   detections: (q = {}) => API.get("/api/detections?" + new URLSearchParams(clean(q))),
@@ -19,7 +19,14 @@ const API = {
   stats: () => API.get("/api/stats"),
   telemetry: () => API.get("/api/telemetry/latest"),
   setStatus: (id, status) => API.patch(`/api/detections/${id}`, { status }),
+  reviewQueue: (q = {}) => API.get("/api/review/queue?" + new URLSearchParams(clean(q))),
 };
+
+function httpError(path, status) {
+  const e = new Error(`${path}: HTTP ${status}`);
+  e.status = status;
+  return e;
+}
 
 function clean(obj) {
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== null && v !== undefined && v !== ""));
