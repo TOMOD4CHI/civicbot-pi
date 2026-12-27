@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS detections (
     city            TEXT,
     address_source  TEXT,                       -- nominatim | photon | cache
     geocode_tries   INTEGER NOT NULL DEFAULT 0,
-    status          TEXT    NOT NULL DEFAULT 'new'       -- new | confirmed | fixed
+    status          TEXT    NOT NULL DEFAULT 'new',      -- new | confirmed | fixed | rejected (not a pothole)
+    reviewed_at     REAL                         -- unix s of the admin's confirm/reject decision
 );
 CREATE INDEX IF NOT EXISTS idx_det_created ON detections(created_at);
 CREATE INDEX IF NOT EXISTS idx_det_geo ON detections(lat, lon);
@@ -58,6 +59,8 @@ class Database:
             cols = {r["name"] for r in c.execute("PRAGMA table_info(detections)")}
             if "distance_m" not in cols:          # databases created before the vision model
                 c.execute("ALTER TABLE detections ADD COLUMN distance_m REAL")
+            if "reviewed_at" not in cols:         # databases created before the review queue
+                c.execute("ALTER TABLE detections ADD COLUMN reviewed_at REAL")
 
     @contextmanager
     def connect(self):

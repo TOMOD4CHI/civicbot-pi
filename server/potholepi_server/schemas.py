@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 Source = Literal["car_gps", "phone_gps"]
 Trigger = Literal["manual", "model"]
-Status = Literal["new", "confirmed", "fixed"]
+Status = Literal["new", "confirmed", "fixed", "rejected"]
 
 
 class DetectionIn(BaseModel):
@@ -51,6 +51,7 @@ class DetectionOut(BaseModel):
     city: str | None
     address_source: str | None
     status: str
+    reviewed_at: float | None = None
 
 
 class StatusUpdate(BaseModel):
