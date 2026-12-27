@@ -36,8 +36,8 @@ export function CarStatusBar({ link, status }: { link: LinkState; status: CarSta
 
   return (
     <View style={styles.row}>
-      {chips.map((c) => (
-        <View key={c.label} style={styles.chip}>
+      {chips.map((c, i) => (
+        <View key={i} style={styles.chip}>
           <View style={[styles.dot, { backgroundColor: c.color }]} />
           <Text style={styles.text} numberOfLines={1}>
             {c.label}

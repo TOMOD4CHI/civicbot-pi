@@ -30,7 +30,8 @@ All fields are optional. The car's GPS is used if it has a fix less than 5 s old
 | Server unreachable | `502` |
 
 ### Other endpoints
-- `GET /api/status`: drive state, GPS fix, camera, server reachability, detector.
+- `GET /api/status`: drive state (including the vision speed `limit` and its `limit_reason`), GPS fix, camera, server reachability, detector (`state`, `action`, `fps`, `reports`) and `overlay` (`{available, enabled}`).
+- `POST /api/vision/overlay`, body `{"enabled": true|false}`: draw the detector's boxes on the live stream and snapshots, or stop drawing them. Answers with the new `overlay` state. `409` when the car has no overlay (no detector, or `OVERLAY` off in its config), `422` for a bad body. The car does not remember the choice: the app sends it again after a car restart.
 - `GET /stream.mjpg`: MJPEG stream.
 - `GET /snapshot.jpg`: the latest frame.
 - `GET /viewer`: a full-screen stream page, used by the app's WebView.

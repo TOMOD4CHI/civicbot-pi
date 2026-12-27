@@ -3,6 +3,7 @@ import { ReactNode, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 
 import { getStatus } from "../api/carClient";
+import { useCarStatus } from "../hooks/useCarStatus";
 import { useSettings } from "../settings/SettingsContext";
 import { colors, radius, space } from "../theme";
 
@@ -11,6 +12,8 @@ export default function SettingsScreen() {
   const { settings, update } = useSettings();
   const [host, setHost] = useState(settings.carHost);
   const [port, setPort] = useState(String(settings.carPort));
+  const carStatus = useCarStatus(settings.carHost, settings.carPort);
+  const overlayAvailable = carStatus?.overlay?.available;     // undefined = car offline or old software
   const [test, setTest] = useState<{ text: string; ok: boolean } | null>(null);
 
   const portNum = Number(port);
@@ -63,6 +66,13 @@ export default function SettingsScreen() {
         <Row label="Show live video" hint="Turn off to save Wi-Fi bandwidth">
           <Switch value={settings.showVideo} onValueChange={(v) => update({ showVideo: v })}
             trackColor={{ true: colors.accent }} />
+        </Row>
+        <Row
+          label="Detection overlay"
+          hint={overlayAvailable === false ? "This car has no detector overlay" : "Boxes the car draws on the live video"}
+        >
+          <Switch value={settings.showOverlay} onValueChange={(v) => update({ showOverlay: v })}
+            disabled={overlayAvailable === false} trackColor={{ true: colors.accent }} />
         </Row>
         <Row label="Phone GPS fallback" hint="Used when the car's GPS has no fix">
           <Switch value={settings.usePhoneGpsFallback} onValueChange={(v) => update({ usePhoneGpsFallback: v })}
