@@ -1,19 +1,26 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { CarStatus, getStatus } from "../api/carClient";
 
 /** Polls GET /api/status on the car every 2 s. */
 export function useCarStatus(host: string, port: number, intervalMs = 2000) {
   const [status, setStatus] = useState<CarStatus | null>(null);
+  const seq = useRef({ started: 0, applied: 0 });
 
   useEffect(() => {
     let alive = true;
     const tick = async () => {
+      const mine = ++seq.current.started;
+      // a request can take up to 4 s but we poll every 2 s: never let an older answer overwrite a newer one
+      const apply = (s: CarStatus | null) => {
+        if (!alive || mine < seq.current.applied) return;
+        seq.current.applied = mine;
+        setStatus(s);
+      };
       try {
-        const s = await getStatus(host, port);
-        if (alive) setStatus(s);
+        apply(await getStatus(host, port));
       } catch {
-        if (alive) setStatus(null);
+        apply(null);
       }
     };
     tick();

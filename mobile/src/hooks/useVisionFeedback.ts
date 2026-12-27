@@ -17,7 +17,10 @@ export function useVisionFeedback(status: CarStatus | null) {
 
   useEffect(() => {
     if (status === null) {
-      baseline.current = null;               // the car is gone: the next status only sets a new baseline
+      // The car is unreachable. Keep the baseline: one lost poll must not swallow a confirmation (a car restart
+      // shows up as a lower count and resets it). Drop the banner, like the limit banner.
+      clearTimeout(timer.current);
+      setConfirmed(false);
       return;
     }
     const r = reportDelta(baseline.current, status.detector?.reports);
@@ -32,7 +35,7 @@ export function useVisionFeedback(status: CarStatus | null) {
 
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  return { confirmed, limit: status ? limitBanner(status.drive) : null };
+  return { confirmed, limit: status ? limitBanner(status.drive, status.detector?.action) : null };
 }
 
 /** Sends the operator's overlay choice to the car whenever the car shows something else (also after a car restart). */

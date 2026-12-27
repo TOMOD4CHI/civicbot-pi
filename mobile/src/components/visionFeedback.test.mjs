@@ -59,6 +59,22 @@ test("old car software, or nonsense, shows nothing", () => {
   assert.equal(limitBanner(drive({ limit: 2 })), null);
 });
 
+test("the standing speed cap while cruising on a clear road is not a slowdown", () => {
+  // calibrated car: SPEED_CAP / full-stick speed = 0.4 all the time; the detector says "cruise"
+  assert.equal(limitBanner(drive({ limit: 0.4, limit_reason: "clear" }), "cruise"), null);
+});
+
+test("a real slowdown or stop still shows, whatever the cap", () => {
+  assert.equal(limitBanner(drive({ limit: 0.2, limit_reason: "candidate in view" }), "slow").text,
+    "Slowed by vision to 20 %: candidate in view");
+  assert.equal(limitBanner(drive({ limit: 0, limit_reason: "vision error: x" }), "stop").tone, "danger");
+});
+
+test("without the detector's action (old car software) the limit alone decides", () => {
+  assert.equal(limitBanner(drive({ limit: 0.5, limit_reason: "x" }), undefined).tone, "warn");
+  assert.equal(limitBanner(drive({ limit: 0.5, limit_reason: "x" }), null).tone, "warn");
+});
+
 test("a negative limit counts as stopped", () => {
   assert.equal(limitBanner(drive({ limit: -1, limit_reason: "x" })).tone, "danger");
 });

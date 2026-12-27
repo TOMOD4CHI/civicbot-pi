@@ -15,10 +15,18 @@ export function reportDelta(prev: number | null, cur: number | undefined): { nex
   return { next: cur, fresh: cur > prev };
 }
 
-/** Why is the car slower than the operator asked? Based on the limit actually applied to the wheels. */
-export function limitBanner(drive: DriveStatus | undefined): { text: string; tone: "warn" | "danger" } | null {
+/**
+ * Why is the car slower than the operator asked? Based on the limit actually applied to the wheels.
+ * A calibrated car with speed control always runs below 1 (its standing speed cap), so while the detector says
+ * "cruise" there is nothing to explain; only a slow / stop decision (or a fail-safe stop) is shown.
+ */
+export function limitBanner(
+  drive: DriveStatus | undefined,
+  action?: string | null,
+): { text: string; tone: "warn" | "danger" } | null {
   const limit = drive?.limit;
   if (typeof limit !== "number" || !Number.isFinite(limit) || limit >= 1) return null;
+  if (action === "cruise") return null;
   const reason = drive?.limit_reason ? `: ${drive.limit_reason}` : "";
   if (limit <= 0) return { text: `Stopped by vision${reason}`, tone: "danger" };
   return { text: `Slowed by vision to ${Math.round(limit * 100)} %${reason}`, tone: "warn" };
