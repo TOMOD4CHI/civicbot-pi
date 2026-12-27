@@ -45,6 +45,11 @@ class Settings:
     WARNING_MIN: int = 3
     CRITICAL_MIN: int = 5
 
+    # --- Duplicate suggestions ---------------------------------------------------------
+    # Reports closer than this (to a group's centre) are suggested as the same pothole. A few metres is about
+    # the best this GPS can do, so a smaller value misses real duplicates and a larger one suggests neighbours.
+    DUPLICATE_RADIUS_M: float = 6.0
+
     # --- Live car marker --------------------------------------------------------
     TELEMETRY_STALE_S: float = 15.0
 
