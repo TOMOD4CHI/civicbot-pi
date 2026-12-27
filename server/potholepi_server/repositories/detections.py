@@ -130,14 +130,16 @@ class DetectionRepository:
         det = self.get(det_id)
         if det:
             with self.db.connect() as c:
+                c.execute("BEGIN IMMEDIATE")
                 c.execute("UPDATE detections SET duplicate_of=NULL WHERE duplicate_of=?", (det_id,))   # free its reports
                 c.execute("DELETE FROM merge_dismissed WHERE a=? OR b=?", (det_id, det_id))
                 c.execute("DELETE FROM detections WHERE id=?", (det_id,))
         return det
 
     # ------------------------------------------------------------ duplicates: merge / unmerge / dismiss
-    # Every method validates first and writes afterwards inside one connection (= one transaction),
-    # so a failed validation changes nothing.
+    # Every method takes the write lock FIRST (BEGIN IMMEDIATE), then validates, then writes, inside one connection
+    # (= one transaction): a failed validation changes nothing, and a second request (another browser tab) cannot
+    # change the rows between our checks and our writes. It simply waits its turn.
     @staticmethod
     def _marks(n: int) -> str:
         return ", ".join("?" * n)
@@ -149,6 +151,7 @@ class DetectionRepository:
         if len(wanted) < 2:
             raise TooFewIds("merging needs at least two distinct detections")
         with self.db.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
             found = {r["id"]: r["duplicate_of"] for r in
                      c.execute(f"SELECT id, duplicate_of FROM detections WHERE id IN ({self._marks(len(wanted))})", wanted)}
             missing = [i for i in wanted if i not in found]
@@ -178,6 +181,7 @@ class DetectionRepository:
         """A merged report leaves its group; a primary dissolves its group; a standalone report is left alone.
         Detached reports are dismissed against the others, so the same suggestion does not return at once."""
         with self.db.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
             row = c.execute("SELECT id, duplicate_of FROM detections WHERE id=?", (det_id,)).fetchone()
             if row is None:
                 raise UnknownDetection([det_id])
@@ -200,6 +204,7 @@ class DetectionRepository:
         """The admin says these are different potholes: remember every pair."""
         wanted = list(dict.fromkeys(int(i) for i in ids))
         with self.db.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
             have = {r["id"] for r in c.execute(
                 f"SELECT id FROM detections WHERE id IN ({self._marks(len(wanted))})", wanted)} if wanted else set()
             missing = [i for i in wanted if i not in have]

@@ -513,3 +513,35 @@ def test_the_radius_is_a_setting(tmp_path):
         post(c)
         post(c, north_m=3)
         assert groups(c)["total"] == 0
+
+
+# ------------------------------------------------------------------ concurrency: validate under the write lock
+def test_merge_waits_for_a_concurrent_writer_and_then_sees_its_changes(tmp_path):
+    """Another request rejects #b while merge() is starting. merge() must not validate on the old data."""
+    import threading
+
+    db = Database(tmp_path / "c.db")
+    db.init()
+    repo = DetectionRepository(db)
+    a, b = repo.insert(det(), created_at=1.0), repo.insert(det(), created_at=2.0)
+
+    other = sqlite3.connect(db.path, timeout=10, isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")                                     # the "other tab" holds the write lock
+    other.execute("UPDATE detections SET status='rejected' WHERE id=?", (b,))
+    result = {}
+
+    def run():
+        try:
+            result["primary"] = repo.merge([a, b])
+        except Exception as e:                                           # noqa: BLE001
+            result["error"] = e
+
+    t = threading.Thread(target=run)
+    t.start()
+    t.join(0.4)
+    assert t.is_alive(), "merge() should be waiting for the write lock"
+    other.execute("COMMIT")
+    t.join(5)
+    other.close()
+    assert isinstance(result.get("error"), MergeConflict), result       # it saw the committed rejection
+    assert repo.get(b)["duplicate_of"] is None
